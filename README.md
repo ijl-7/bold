@@ -1,0 +1,65 @@
+# Bold
+
+An open-source, private, fast desktop browser built in Rust (`egui` + `WebView2` on Windows, with native cross-platform builds for macOS and Linux).
+
+Website: https://ijl-7.github.io/bold/
+
+## Download
+
+Download the latest release for your platform from [GitHub Releases](https://github.com/ijl-7/bold/releases/latest):
+
+| Platform | Package | Notes |
+| --- | --- | --- |
+| Windows (x64) | `BoldSetup.exe` / `bold-windows-x86_64.zip` | Per-user installer, bundles `WebView2Loader.dll`, automatic updates |
+| macOS (Apple Silicon) | `bold-macos-arm64.tar.gz` | Native `aarch64-apple-darwin` build for M1/M2/M3/M4 Macs |
+| macOS (Intel) | `bold-macos-x86_64.tar.gz` | Native `x86_64-apple-darwin` build |
+| Linux (x64) | `bold-linux-x86_64.tar.gz` | Native `x86_64-unknown-linux-gnu` build |
+
+## Features
+
+- **Bold Shield**: Built-in ad and tracker blocking powered by `adblock-rust` with 6 bundled filter lists (Bold Baseline, EasyList, EasyPrivacy, uBlock Filters, uBlock Quick Fixes, uBlock Unbreak), cosmetic hiding, and an in-page YouTube ad guard.
+- **Randomized Fingerprint Protection**: Per-document randomized noise for Canvas, WebGL, and Audio (stable within one document, unlinkable across page loads), consistent User-Agent / Client Hints, font shadowing against system font enumeration, cross-origin `hardwareConcurrency` alternation, and WebRTC IP policy.
+- **Anti-Phishing Protection**: Live OpenPhish threat feed plus zero-day URL heuristics (brand impersonation, embedded `@` credentials, Punycode homographs, raw IPv4/IPv6 login pages, and high-abuse TLDs).
+- **Post-Download Antivirus Scanner**: Automatically scans completed downloads on Windows via Microsoft Defender Antivirus (`MpCmdRun.exe`) with Windows AMSI fallback and instant malware alerts.
+- **Encrypted Local Password Vault**: Saves and autofills credentials per site on explicit user confirmation, encrypted locally with Windows DPAPI (never stored in plaintext).
+- **Chrome Extensions**: Native WebView2 extension support on Windows — install directly from a Chrome Web Store link, 32-character extension ID, `.crx` / `.zip` file, or unpacked folder from `bold://settings`.
+- **Adaptive Interface**: 10 color themes, 3 shape styles (Rounded, Pill, Sharp), optional Liquid Glass chrome, and instant theme switching on the New Tab screen.
+- **Bilingual Arabic (RTL) & English (LTR)**: Full RTL support with Geist, Geist Mono, Tajawal, and Lucide icons.
+- **Private Mode**: Zero-disk in-memory SQLite session (`bold-browser --private`).
+- **Auto-Updates**: Checks GitHub Releases automatically, displays the new version and changelog, and lets you update silently in one click or later.
+
+## Building from Source
+
+Requires Rust 1.85+.
+
+### Windows
+
+```powershell
+cargo test -p bold-ui -p bold-shield --lib
+cargo build --release -p bold-app
+# Optional: build Windows installer (requires Inno Setup 6)
+powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -UpdateRepo "ijl-7/bold"
+```
+
+### macOS
+
+```bash
+cargo test -p bold-ui -p bold-shield --lib
+cargo build --release -p bold-app
+```
+
+### Linux (Ubuntu / Debian)
+
+```bash
+sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev
+cargo test -p bold-ui -p bold-shield --lib
+cargo build --release -p bold-app
+```
+
+## Community
+
+Join the Bold Discord server: https://discord.gg/9zvVPuSETP
+
+## License
+
+Open source under MPL-2.0. See [LICENSE](LICENSE).

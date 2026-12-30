@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bold — متصفح مفتوح المصدر وسريع لويندوز وماك ولينكس</title>
+  <meta name="description" content="متصفح Bold مفتوح المصدر مبني بلغة Rust لأنظمة Windows وmacOS وLinux مع درع حجب الإعلانات، حماية البصمة العشوائية، الحماية من التصيّد، ودعم إضافات كروم.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0f0f10;
+      --page: #141415;
+      --card: #19191b;
+      --raised: #232325;
+      --border: rgba(237, 237, 237, 0.08);
+      --border-strong: rgba(237, 237, 237, 0.16);
+      --ink: #ededed;
+      --secondary: #a1a1a6;
+      --muted: #85858b;
+      --accent: #e0632c;
+      --accent-ink: #ffffff;
+      --ok: #4cc38a;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { background: var(--page); color: var(--ink); }
+    body {
+      font-family: "Tajawal", "Geist", system-ui, sans-serif;
+      background: var(--page);
+      color: var(--ink);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    html[dir="ltr"] body {
+      font-family: "Geist", system-ui, sans-serif;
+      line-height: 1.55;
+    }
+    .mono { font-family: "Geist Mono", monospace; font-variant-numeric: tabular-nums; }
+
+    .wrap {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Navigation — quiet chrome */
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+    nav {
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 17px;
+    }
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: var(--card);
+      border: 1px solid var(--border-strong);
+      display: grid;
+      place-items: center;
+      color: var(--accent);
+      font-weight: 700;
+      font-size: 14px;
+      font-family: "Geist", sans-serif;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+    .nav-links a, .lang-btn {
+      color: var(--secondary);
+      text-decoration: none;
+      font-size: 14px;
+      background: none;
+      border: 0;
+      cursor: pointer;
+      font-family: inherit;
+      transition: color 150ms var(--ease);
+    }
+    .nav-links a:hover, .lang-btn:hover { color: var(--ink); }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 44px;
+      padding: 0 20px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: background-color 150ms var(--ease), border-color 150ms var(--ease), transform 120ms var(--ease);
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary {
+      background: var(--ink);
+      color: var(--bg);
+    }
+    .btn-primary:hover { background: #ffffff; }
+    .btn-secondary {
+      background: var(--raised);
+      color: var(--ink);
+      border-color: var(--border-strong);
+    }
+    .btn-secondary:hover { border-color: rgba(237, 237, 237, 0.28); }
+
+    /* Hero — composed over real product preview */
+    .hero {
+      padding: 72px 0 48px;
+      border-bottom: 1px solid var(--border);
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 40px;
+    }
+    .hero-copy {
+      max-width: 640px;
+    }
+    h1 {
+      font-size: clamp(34px, 5vw, 52px);
+      font-weight: 600;
+      line-height: 1.2;
+      color: var(--ink);
+      margin-bottom: 16px;
+    }
+    html[dir="ltr"] h1 { letter-spacing: -0.025em; line-height: 1.08; }
+    .subhead {
+      font-size: 18px;
+      color: var(--secondary);
+      margin-bottom: 28px;
+      max-width: 560px;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+    .meta-note {
+      margin-top: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    /* Product preview window — the screen's single rich moment */
+    .preview-shell {
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+    .preview-tabbar {
+      height: 40px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .preview-tab {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 8px;
+      background: var(--raised);
+      border: 1px solid var(--border-strong);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink);
+    }
+    .preview-tab-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+    .preview-toolbar {
+      height: 44px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+    }
+    .preview-omni {
+      flex: 1;
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .preview-shield {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: var(--raised);
+      border: 1px solid var(--border-strong);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink);
+    }
+    .preview-body {
+      padding: 40px 24px 36px;
+      background: linear-gradient(180deg, var(--bg) 0%, var(--page) 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+    }
+    .preview-search {
+      width: 100%;
+      max-width: 520px;
+      height: 44px;
+      padding: 0 16px;
+      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid var(--border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .swatches {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .swatch {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      border: 1px solid var(--border-strong);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      padding: 0;
+    }
+    .swatch span {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: block;
+    }
+    .swatch.active {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .ledger {
+      width: 100%;
+      max-width: 680px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 8px;
+      text-align: center;
+    }
+    .ledger-val {
+      font-size: 22px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+    .ledger-val.accent { color: var(--accent); }
+    .ledger-lbl {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    /* Features grid */
+    section.features {
+      padding: 64px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .section-title {
+      font-size: 26px;
+      font-weight: 600;
+      margin-bottom: 24px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h3 {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      color: var(--ink);
+    }
+    .card p {
+      font-size: 14px;
+      color: var(--secondary);
+    }
+
+    footer {
+      padding: 28px 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .footer-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    footer a { color: var(--secondary); text-decoration: none; }
+    footer a:hover { color: var(--ink); }
+
+    @media (max-width: 780px) {
+      .grid { grid-template-columns: 1fr; }
+      .ledger { grid-template-columns: repeat(2, 1fr); gap: 16px; }
+      .hero { padding: 48px 0 36px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <nav>
+        <a class="brand" href="#">
+          <span class="brand-mark">B</span>
+          <span>Bold</span>
+        </a>
+        <div class="nav-links">
+          <a href="#features" data-ar="المميزات" data-en="Features">المميزات</a>
+          <a href="#downloads" data-ar="التحميل" data-en="Download">التحميل</a>
+          <a href="https://github.com/ijl-7/bold" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://discord.gg/9zvVPuSETP" target="_blank" rel="noopener">Discord</a>
+          <button class="lang-btn" id="lang-toggle" type="button">English</button>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <h1 data-ar="متصفح خاص وسريع ومفتوح المصدر مبني بلغة Rust" data-en="A private, fast, open-source browser built in Rust">متصفح خاص وسريع ومفتوح المصدر مبني بلغة Rust</h1>
+          <p class="subhead" data-ar="حجب مدمج للإعلانات والمتعقبات، حماية البصمة العشوائية، حماية من التصيّد وفحص الملفات المحمّلة، ومتاح لأنظمة Windows وmacOS وLinux" data-en="Built-in ad and tracker blocking, randomized fingerprinting, anti-phishing and download antivirus scanning, available for Windows, macOS, and Linux">حجب مدمج للإعلانات والمتعقبات، حماية البصمة العشوائية، حماية من التصيّد وفحص الملفات المحمّلة، ومتاح لأنظمة Windows وmacOS وLinux</p>
+          <div class="actions">
+            <a class="btn btn-primary" href="https://github.com/ijl-7/bold/releases/latest/download/BoldSetup.exe" data-ar="تحميل لويندوز (BoldSetup.exe)" data-en="Download for Windows">تحميل لويندوز (BoldSetup.exe)</a>
+            <a class="btn btn-secondary" href="#downloads" data-ar="macOS و Linux والكود المصدري" data-en="macOS, Linux & Source">macOS و Linux والكود المصدري</a>
+          </div>
+          <p class="meta-note mono" data-ar="Windows · macOS (Apple Silicon & Intel) · Linux · MPL-2.0 Open Source" data-en="Windows · macOS (Apple Silicon & Intel) · Linux · MPL-2.0 Open Source">Windows · macOS (Apple Silicon & Intel) · Linux · MPL-2.0 Open Source</p>
+        </div>
+
+        <div class="preview-shell" id="preview-shell">
+          <div class="preview-tabbar">
+            <div class="preview-tab">
+              <span class="preview-tab-dot"></span>
+              <span data-ar="تبويب جديد" data-en="New Tab">تبويب جديد</span>
+            </div>
+          </div>
+          <div class="preview-toolbar">
+            <div class="preview-omni" data-ar="ابحث أو اكتب عنواناً" data-en="Search or enter address">ابحث أو اكتب عنواناً</div>
+            <div class="preview-shield mono">Shield · <span style="color:var(--ok)">ON</span></div>
+          </div>
+          <div class="preview-body">
+            <div class="preview-search">
+              <span data-ar="ابحث أو اكتب عنواناً" data-en="Search or enter address">ابحث أو اكتب عنواناً</span>
+              <span class="mono" style="color:var(--accent)">↵</span>
+            </div>
+            <div class="swatches" id="swatches" aria-label="Theme preview"></div>
+            <div class="ledger">
+              <div>
+                <div class="ledger-val accent mono">6</div>
+                <div class="ledger-lbl" data-ar="قوائم تصفية مدمجة" data-en="Bundled filter lists">قوائم تصفية مدمجة</div>
+              </div>
+              <div>
+                <div class="ledger-val mono">10</div>
+                <div class="ledger-lbl" data-ar="ثيمات متكيفة" data-en="Adaptive themes">ثيمات متكيفة</div>
+              </div>
+              <div>
+                <div class="ledger-val mono">EFF</div>
+                <div class="ledger-lbl" data-ar="بصمة عشوائية" data-en="Randomized fingerprint">بصمة عشوائية</div>
+              </div>
+              <div>
+                <div class="ledger-val mono">CRX</div>
+                <div class="ledger-lbl" data-ar="إضافات كروم" data-en="Chrome extensions">إضافات كروم</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="features" id="features">
+      <div class="wrap">
+        <h2 class="section-title" data-ar="مبني للخصوصية والأداء اليومي" data-en="Built for privacy and daily speed">مبني للخصوصية والأداء اليومي</h2>
+        <div class="grid">
+          <div class="card">
+            <h3 data-ar="درع Bold لحجب الإعلانات" data-en="Bold Shield ad blocking">درع Bold لحجب الإعلانات</h3>
+            <p data-ar="يأتي محمّلاً بست قوائم تصفية (EasyList وEasyPrivacy وuBlock) مع حارس مخصص لإزالة إعلانات YouTube دون نوافذ منع مانع الإعلانات." data-en="Ships with six bundled filter lists (EasyList, EasyPrivacy, uBlock) plus a dedicated YouTube ad guard with no anti-adblock walls.">يأتي محمّلاً بست قوائم تصفية (EasyList وEasyPrivacy وuBlock) مع حارس مخصص لإزالة إعلانات YouTube دون نوافذ منع مانع الإعلانات.</p>
+          </div>
+          <div class="card">
+            <h3 data-ar="حماية البصمة العشوائية" data-en="Randomized fingerprint protection">حماية البصمة العشوائية</h3>
+            <p data-ar="ضوضاء عشوائية لكل مستند في Canvas وWebGL والصوت، حجب تعداد الخطوط، وتبديل hardwareConcurrency عبر النطاقات مع سياسة WebRTC." data-en="Per-document noise for Canvas, WebGL and Audio, font enumeration shadowing, cross-origin hardwareConcurrency alternation, and WebRTC IP policy.">ضوضاء عشوائية لكل مستند في Canvas وWebGL والصوت، حجب تعداد الخطوط، وتبديل hardwareConcurrency عبر النطاقات مع سياسة WebRTC.</p>
+          </div>
+          <div class="card">
+            <h3 data-ar="دعم إضافات كروم" data-en="Chrome extensions support">دعم إضافات كروم</h3>
+            <p data-ar="ثبّت إضافات كروم مباشرة من رابط متجر كروم أو ملف .crx / .zip أو مجلد مفكوك، وتحكم بتفعيلها أو إزالتها من الإعدادات." data-en="Install Chrome extensions directly from a Chrome Web Store link, .crx / .zip package, or unpacked folder, and manage them in Settings.">ثبّت إضافات كروم مباشرة من رابط متجر كروم أو ملف .crx / .zip أو مجلد مفكوك، وتحكم بتفعيلها أو إزالتها من الإعدادات.</p>
+          </div>
+          <div class="card">
+            <h3 data-ar="تحديثات تلقائية مع سجل التغييرات" data-en="Automatic updates with changelog">تحديثات تلقائية مع سجل التغييرات</h3>
+            <p data-ar="عند صدور أي تحديث جديد يعرض المتصفح رقم الإصدار والمميزات والإصلاحات ويخيّرك بين التحديث الفوري الصامت أو لاحقاً." data-en="When a new release ships, Bold displays the version number, features, and fixes, letting you update silently in one click or later.">عند صدور أي تحديث جديد يعرض المتصفح رقم الإصدار والمميزات والإصلاحات ويخيّرك بين التحديث الفوري الصامت أو لاحقاً.</p>
+          </div>
+          <div class="card">
+            <h3 data-ar="واجهة متكيفة بـ 10 ثيمات" data-en="10 adaptive themes">واجهة متكيفة بـ 10 ثيمات</h3>
+            <p data-ar="تتبدّل واجهة البداية والكروم بالكامل مع اللون والشكل المختار، مع دعم الزجاج السائل (Liquid Glass) وتبديل فوري بين العربية RTL والإنجليزية." data-en="The start page and chrome adapt immediately to your chosen palette and shape style, with optional Liquid Glass and instant Arabic RTL / English switching.">تتبدّل واجهة البداية والكروم بالكامل مع اللون والشكل المختار، مع دعم الزجاج السائل (Liquid Glass) وتبديل فوري بين العربية RTL والإنجليزية.</p>
+          </div>
+          <div class="card">
+            <h3 data-ar="تصفح خاص بدون كتابة على القرص" data-en="Zero-disk private mode">تصفح خاص بدون كتابة على القرص</h3>
+            <p data-ar="وضع التصفح الخاص يعمل بالكامل في الذاكرة (RAM) ولا يحفظ السجل أو ملفات تعريف الارتباط أو الجلسات على جهازك." data-en="Private sessions run entirely in RAM without writing history, cookies, or session data to disk.">وضع التصفح الخاص يعمل بالكامل في الذاكرة (RAM) ولا يحفظ السجل أو ملفات تعريف الارتباط أو الجلسات على جهازك.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="features" id="downloads">
+      <div class="wrap">
+        <h2 class="section-title" data-ar="التحميل لجميع الأنظمة" data-en="Download for every platform">التحميل لجميع الأنظمة</h2>
+        <div class="grid">
+          <div class="card">
+            <h3>Windows (x64)</h3>
+            <p data-ar="مثبّت خفيف بدون صلاحيات مسؤول مع WebView2Loader وتحديثات تلقائية." data-en="Per-user installer with bundled WebView2Loader and automatic updates.">مثبّت خفيف بدون صلاحيات مسؤول مع WebView2Loader وتحديثات تلقائية.</p>
+            <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">
+              <a class="btn btn-primary" href="https://github.com/ijl-7/bold/releases/latest/download/BoldSetup.exe">BoldSetup.exe</a>
+              <a class="btn btn-secondary" href="https://github.com/ijl-7/bold/releases/latest/download/bold-windows-x86_64.zip">Portable .zip</a>
+            </div>
+          </div>
+          <div class="card">
+            <h3>macOS (Apple)</h3>
+            <p data-ar="نسخة أصلية لمعالجات Apple Silicon (M1–M4) ونسخة لمعالجات Intel." data-en="Native builds for Apple Silicon (M1–M4) and Intel Macs.">نسخة أصلية لمعالجات Apple Silicon (M1–M4) ونسخة لمعالجات Intel.</p>
+            <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">
+              <a class="btn btn-secondary" href="https://github.com/ijl-7/bold/releases/latest/download/bold-macos-arm64.tar.gz">Apple Silicon</a>
+              <a class="btn btn-secondary" href="https://github.com/ijl-7/bold/releases/latest/download/bold-macos-x86_64.tar.gz">Intel x64</a>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Linux (x64)</h3>
+            <p data-ar="نسخة أصلية لأنظمة Linux (x86_64) مع إمكانية البناء المباشر من المصدر." data-en="Native x86_64 Linux archive or build directly from open-source Rust.">نسخة أصلية لأنظمة Linux (x86_64) مع إمكانية البناء المباشر من المصدر.</p>
+            <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">
+              <a class="btn btn-secondary" href="https://github.com/ijl-7/bold/releases/latest/download/bold-linux-x86_64.tar.gz">Linux .tar.gz</a>
+              <a class="btn btn-secondary" href="https://github.com/ijl-7/bold" target="_blank" rel="noopener">Source</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-row">
+      <span>Bold · MPL-2.0 Open Source · <a href="https://github.com/ijl-7/bold" target="_blank" rel="noopener">github.com/ijl-7/bold</a></span>
+      <span>Design guided by <a href="https://heydamir.design/unslop" target="_blank" rel="noopener">unslop by @heydamir</a> (CC BY 4.0)</span>
+    </div>
+  </footer>
+
+  <script>
+    const themes = [
+      { name: "Obsidian", bg: "#0f0f10", page: "#141415", card: "#19191b", accent: "#e0632c" },
+      { name: "Wolf Ember", bg: "#14110f", page: "#191512", card: "#211b17", accent: "#f08c2e" },
+      { name: "Midnight Gold", bg: "#0b101d", page: "#0f1628", card: "#151e34", accent: "#d8b467" },
+      { name: "Bordeaux", bg: "#160d12", page: "#1c1117", card: "#25171e", accent: "#d97a8b" },
+      { name: "Emerald Noir", bg: "#0c1310", page: "#101a15", card: "#16231d", accent: "#3eb489" },
+      { name: "Graphite", bg: "#121214", page: "#18181b", card: "#202024", accent: "#a1a1aa" },
+      { name: "Plum Velvet", bg: "#130f19", page: "#191421", card: "#221b2d", accent: "#b682e8" }
+    ];
+    const swWrap = document.getElementById("swatches");
+    const root = document.documentElement;
+    themes.forEach((th, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "swatch" + (idx === 0 ? " active" : "");
+      btn.title = th.name;
+      btn.style.background = th.bg;
+      btn.innerHTML = `<span style="background:${th.accent}"></span>`;
+      btn.onclick = () => {
+        document.querySelectorAll(".swatch").forEach(s => s.classList.remove("active"));
+        btn.classList.add("active");
+        root.style.setProperty("--bg", th.bg);
+        root.style.setProperty("--page", th.page);
+        root.style.setProperty("--card", th.card);
+        root.style.setProperty("--accent", th.accent);
+      };
+      swWrap.appendChild(btn);
+    });
+
+    const toggle = document.getElementById("lang-toggle");
+    let isAr = true;
+    toggle.onclick = () => {
+      isAr = !isAr;
+      root.lang = isAr ? "ar" : "en";
+      root.dir = isAr ? "rtl" : "ltr";
+      toggle.textContent = isAr ? "English" : "العربية";
+      document.querySelectorAll("[data-ar]").forEach(el => {
+        el.textContent = isAr ? el.dataset.ar : el.dataset.en;
+      });
+    };
+  </script>
+</body>
+</html>

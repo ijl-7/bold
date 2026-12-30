@@ -1,0 +1,23 @@
+[package]
+name = "bold-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Criterion benchmarks for Bold's shield, engine, and startup memory"
+publish = false
+
+[dev-dependencies]
+bold-engine = { path = "../bold-engine" }
+bold-shield = { path = "../bold-shield" }
+bold-storage = { path = "../bold-storage" }
+criterion.workspace = true
+url.workspace = true
+
+[[bench]]
+name = "shield_throughput"
+harness = false
+
+[[bench]]
+name = "startup_memory"
+harness = false

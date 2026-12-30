@@ -1,0 +1,19 @@
+[package]
+name = "bold-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Bold browser executable: CLI, OS integration and window bootstrap"
+
+[[bin]]
+name = "bold-browser"
+path = "src/main.rs"
+
+[dependencies]
+bold-net = { path = "../bold-net" }
+bold-storage = { path = "../bold-storage" }
+bold-ui = { path = "../bold-ui" }
+eframe.workspace = true
+serde.workspace = true
+tokio.workspace = true

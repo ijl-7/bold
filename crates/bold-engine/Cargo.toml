@@ -1,0 +1,17 @@
+[package]
+name = "bold-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pure-Rust web engine for Bold: HTML parsing, CSS cascade, layout, and sandboxed JavaScript"
+
+[dependencies]
+boa_engine.workspace = true
+cssparser.workspace = true
+html5ever.workspace = true
+markup5ever_rcdom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true

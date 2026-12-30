@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Bold geometric wolf logo">
+  <rect width="512" height="512" rx="112" fill="#101012"/>
+  <g>
+    <!-- Ears -->
+    <polygon points="132,58 206,138 118,198" fill="#E8752A"/>
+    <polygon points="132,58 118,198 92,146" fill="#BA4E16"/>
+    <polygon points="380,58 306,138 394,198" fill="#D86622"/>
+    <polygon points="380,58 394,198 420,146" fill="#A44212"/>
+    <!-- Forehead & crown -->
+    <polygon points="206,138 256,112 306,138" fill="#F48C3A"/>
+    <polygon points="206,138 256,212 306,138" fill="#E06C24"/>
+    <polygon points="132,58 206,138 256,112" fill="#C6561A"/>
+    <polygon points="380,58 306,138 256,112" fill="#B44A16"/>
+    <!-- Upper cheeks / brow -->
+    <polygon points="118,198 206,138 204,246" fill="#3E3E46"/>
+    <polygon points="394,198 306,138 308,246" fill="#32323A"/>
+    <polygon points="206,138 256,212 204,246" fill="#E8752A"/>
+    <polygon points="306,138 256,212 308,246" fill="#CC5C1C"/>
+    <!-- Outer mane -->
+    <polygon points="118,198 74,264 148,294" fill="#28282E"/>
+    <polygon points="394,198 438,264 364,294" fill="#222228"/>
+    <polygon points="118,198 204,246 148,294" fill="#4C4C56"/>
+    <polygon points="394,198 308,246 364,294" fill="#40404A"/>
+    <!-- Eyes -->
+    <polygon points="166,216 218,234 192,248" fill="#FFE0B2"/>
+    <polygon points="346,216 294,234 320,248" fill="#FFCE92"/>
+    <!-- Bridge & snout -->
+    <polygon points="204,246 256,212 256,326" fill="#EE8030"/>
+    <polygon points="308,246 256,212 256,326" fill="#D4621E"/>
+    <polygon points="148,294 204,246 218,360" fill="#34343C"/>
+    <polygon points="364,294 308,246 294,360" fill="#2A2A32"/>
+    <polygon points="204,246 256,326 218,360" fill="#DC6C24"/>
+    <polygon points="308,246 256,326 294,360" fill="#BE5218"/>
+    <!-- Jaw & chin -->
+    <polygon points="148,294 218,360 190,396" fill="#26262C"/>
+    <polygon points="364,294 294,360 322,396" fill="#202026"/>
+    <polygon points="218,360 256,326 256,404" fill="#E8E8EC"/>
+    <polygon points="294,360 256,326 256,404" fill="#C4C4CC"/>
+    <polygon points="218,360 256,404 256,456" fill="#2E2E36"/>
+    <polygon points="294,360 256,404 256,456" fill="#24242A"/>
+    <!-- Nose -->
+    <polygon points="230,376 282,376 256,408" fill="#121216"/>
+  </g>
+</svg>

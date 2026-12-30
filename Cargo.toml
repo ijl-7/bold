@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/bold-net",
+    "crates/bold-shield",
+    "crates/bold-engine",
+    "crates/bold-storage",
+    "crates/bold-ui",
+    "crates/bold-app",
+    "crates/bold-bench",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MPL-2.0"
+
+[workspace.dependencies]
+adblock = { version = "0.14.0", default-features = false, features = ["debug-info", "embedded-domain-resolver", "full-regex-handling"] }
+boa_engine = "0.22.0"
+bytes = "1.10"
+criterion = { version = "0.5.1", features = ["html_reports"] }
+cssparser = "0.38.0"
+directories = "6.0"
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "clipboard"] }
+futures = "0.3"
+html5ever = "0.40.1"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
+markup5ever_rcdom = "0.40.1"
+psl = "2.1"
+reqwest = { version = "0.12.24", default-features = false, features = ["brotli", "deflate", "gzip", "http2", "http3", "rustls-tls", "stream"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+tokio = { version = "1.44", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+url = { version = "2.5", features = ["serde"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+panic = "abort"
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

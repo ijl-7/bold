@@ -1,0 +1,17 @@
+[package]
+name = "bold-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Networking stack for Bold: HTTPS-only HTTP/1.1, HTTP/2, HTTP/3 and DNS-over-HTTPS"
+
+[dependencies]
+bytes.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
