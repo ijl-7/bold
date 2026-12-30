@@ -1,0 +1,49 @@
+name: Bug Report · الإبلاغ عن مشكلة
+description: Report a bug or unexpected behavior in Bold · أبلغ عن خطأ أو مشكلة في المتصفح
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve **Bold** (شكراً لمساعدتك في تحسين متصفح Bold). Please do not include passwords or personal information.
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System · نظام التشغيل
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Bold Version · إصدار المتصفح
+      placeholder: "v0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened? · ما الذي حدث؟
+      description: A clear description of the bug. · وصف واضح للمشكلة.
+      placeholder: "Describe the issue here..."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce · خطوات تكرار المشكلة
+      placeholder: |
+        1. Open Bold
+        2. Go to ...
+        3. Click on ...
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or extra details (optional) · لقطات شاشة أو تفاصيل إضافية (اختياري)
+      placeholder: "Paste screenshots or relevant details here."
