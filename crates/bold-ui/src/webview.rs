@@ -123,6 +123,15 @@ pub enum WebEvent {
     DownloadCompleted { tab_id: u64, id: u64, path: String },
     /// A navigation was blocked by Bold's anti-phishing protection.
     PhishingBlocked { tab_id: u64, url: String, reason: String },
+    /// Right-click context menu requested on a web page (replaces legacy Edge menu).
+    ContextMenu {
+        tab_id: u64,
+        link_url: Option<String>,
+        selection: Option<String>,
+        media_url: Option<String>,
+        is_editable: bool,
+        page_url: String,
+    },
 }
 
 struct TabView {
@@ -252,17 +261,18 @@ fn chrome_profile() -> ChromeProfile {
         .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
         .unwrap_or("131")
         .to_string();
+    let bold_ver = env!("CARGO_PKG_VERSION");
     let user_agent = format!(
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36 Bold/{bold_ver}"
     );
     let brands = serde_json::json!([
+        {"brand": "Bold", "version": "1"},
         {"brand": "Chromium", "version": major},
-        {"brand": "Google Chrome", "version": major},
         {"brand": "Not_A Brand", "version": "24"}
     ]);
     let full_list = serde_json::json!([
+        {"brand": "Bold", "version": bold_ver},
         {"brand": "Chromium", "version": full},
-        {"brand": "Google Chrome", "version": full},
         {"brand": "Not_A Brand", "version": "24.0.0.0"}
     ]);
     let params = serde_json::json!({
@@ -290,12 +300,14 @@ fn create_environment(folder: &PathBuf) -> std::result::Result<ICoreWebView2Envi
     let (tx, rx) = mpsc::channel::<std::result::Result<ICoreWebView2Environment, Webview2Error>>();
     let folder_str = folder.to_str().ok_or_else(|| Webview2Error::WindowsError(windows::core::Error::from(E_POINTER)))?;
     let folder_h = CoTaskMemPWSTR::from(folder_str);
-    // WebRTC privacy: keep the real RTCPeerConnection API (deleting it is a
-    // tamper signal and breaks calls) but restrict ICE candidates to the
-    // public interface so local/LAN IPs are never exposed to pages.
-    // Preserve any extra arguments supplied through the WebView2 environment
-    // variable (used for diagnostics / remote debugging).
-    let mut args = "--force-webrtc-ip-handling-policy=default_public_interface_only".to_string();
+    // WebRTC privacy + Bold identity from the very first HTTP byte:
+    // passing --user-agent at environment creation ensures WebView2 never sends
+    // `Edg/` even before per-tab CDP overrides attach.
+    let profile = chrome_profile();
+    let mut args = format!(
+        "--force-webrtc-ip-handling-policy=default_public_interface_only --user-agent=\"{}\"",
+        profile.user_agent
+    );
     if let Ok(extra) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
         if !extra.trim().is_empty() {
             args.push(' ');
@@ -750,6 +762,116 @@ const YOUTUBE_AD_GUARD_JS: &str = r#"(function () {
         document.addEventListener('DOMContentLoaded', addStyle, { once: true });
       }
     } catch (e) {}
+
+    // 6. Built-in YouTube SponsorBlock auto-skip:
+    //    Uses the privacy-preserving 4-char SHA-256 prefix API so SponsorBlock
+    //    never learns which video you watch. Skips paid in-video sponsor reads
+    //    from their start to ~2.2 seconds BEFORE they end so you never miss the
+    //    creator returning to the main topic.
+    try {
+      var sbVideoId = '';
+      var sbSegments = [];
+      var sbSkipped = Object.create(null);
+      var sbToastTimer = null;
+
+      var showSkipToast = function (msg, isAr) {
+        try {
+          var hostEl = document.querySelector('.html5-video-player') || document.body;
+          if (!hostEl) return;
+          var old = document.getElementById('bold-sb-toast');
+          if (old) old.remove();
+          var el = document.createElement('div');
+          el.id = 'bold-sb-toast';
+          el.dir = isAr ? 'rtl' : 'ltr';
+          el.textContent = msg;
+          el.style.cssText = 'position:absolute;bottom:68px;' + (isAr ? 'right:18px;' : 'left:18px;') + 'z-index:999999;background:rgba(20,20,24,0.92);color:#F4EFE8;border:1px solid #E0632C;border-radius:10px;padding:8px 14px;font:600 13px/1.3 system-ui,sans-serif;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,0.45);transition:opacity 0.25s;';
+          hostEl.appendChild(el);
+          if (sbToastTimer) clearTimeout(sbToastTimer);
+          sbToastTimer = setTimeout(function () {
+            try { el.style.opacity = '0'; setTimeout(function () { try { el.remove(); } catch (e) {} }, 260); } catch (e) {}
+          }, 3000);
+        } catch (e) {}
+      };
+
+      var currentVideoId = function () {
+        try {
+          var u = new URL(location.href);
+          if (u.pathname === '/watch') return u.searchParams.get('v') || '';
+          var m = u.pathname.match(/^\/shorts\/([A-Za-z0-9_-]{11})/);
+          if (m) return m[1];
+        } catch (e) {}
+        return '';
+      };
+
+      var sha256Hex4 = function (str) {
+        if (!window.crypto || !window.crypto.subtle) return Promise.resolve('');
+        var bytes = new TextEncoder().encode(str);
+        return window.crypto.subtle.digest('SHA-256', bytes).then(function (buf) {
+          var arr = new Uint8Array(buf);
+          var hex = '';
+          for (var i = 0; i < 2; i++) hex += arr[i].toString(16).padStart(2, '0');
+          return hex;
+        }).catch(function () { return ''; });
+      };
+
+      var loadSponsorSegments = function (vid) {
+        if (!vid || vid === sbVideoId) return;
+        sbVideoId = vid;
+        sbSegments = [];
+        sbSkipped = Object.create(null);
+        sha256Hex4(vid).then(function (prefix) {
+          if (!prefix || sbVideoId !== vid) return;
+          var api = 'https://sponsor.ajay.app/api/skipSegments/' + prefix + '?categories=%5B%22sponsor%22%2C%22selfpromo%22%5D';
+          origFetch(api, { method: 'GET', mode: 'cors', credentials: 'omit' }).then(function (resp) {
+            if (!resp || !resp.ok) return null;
+            return resp.json();
+          }).then(function (list) {
+            if (!Array.isArray(list) || sbVideoId !== vid) return;
+            for (var i = 0; i < list.length; i++) {
+              if (list[i] && list[i].videoID === vid && Array.isArray(list[i].segments)) {
+                sbSegments = list[i].segments.filter(function (s) {
+                  return s && Array.isArray(s.segment) && s.segment.length === 2 && (s.segment[1] - s.segment[0]) >= 4.0;
+                });
+                break;
+              }
+            }
+          }).catch(function () {});
+        });
+      };
+
+      var checkSponsorSkip = function () {
+        var vid = currentVideoId();
+        if (vid && vid !== sbVideoId) loadSponsorSegments(vid);
+        if (!sbSegments.length) return;
+        var video = document.querySelector('video.html5-main-video') || document.querySelector('video');
+        if (!video || video.paused || !isFinite(video.currentTime)) return;
+        var t = video.currentTime;
+        for (var i = 0; i < sbSegments.length; i++) {
+          var seg = sbSegments[i];
+          var start = seg.segment[0];
+          var end = seg.segment[1];
+          var target = Math.max(start, end - 2.2);
+          var key = seg.UUID || (start + '-' + end);
+          if (sbSkipped[key] && t < start - 0.5) {
+            sbSkipped[key] = false;
+          }
+          if (!sbSkipped[key] && t >= start && t < target - 0.5) {
+            sbSkipped[key] = true;
+            video.currentTime = target;
+            var lang = window.__boldLang || '__BOLD_LANG__';
+            var isAr = lang === 'ar';
+            showSkipToast(isAr ? 'Bold · تم تخطي الإعلان المدفوع' : 'Bold · Skipped sponsored segment', isAr);
+            break;
+          }
+        }
+      };
+
+      window.addEventListener('yt-navigate-finish', function () {
+        var vid = currentVideoId();
+        if (vid) loadSponsorSegments(vid);
+      });
+      setInterval(checkSponsorSkip, 250);
+    } catch (e) {}
   } catch (e) {}
 })();"#;
 
@@ -774,7 +896,8 @@ fn document_start_script(shield: &Shield, url: &Url) -> Option<String> {
         script.push('\n');
     }
     if url.host_str().map(|host| host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtube-nocookie.com" || host.ends_with(".youtube-nocookie.com")).unwrap_or(false) {
-        script.push_str(YOUTUBE_AD_GUARD_JS);
+        let lang_code = if crate::pages::is_rtl() { "ar" } else { "en" };
+        script.push_str(&YOUTUBE_AD_GUARD_JS.replace("__BOLD_LANG__", lang_code));
         script.push('\n');
     }
     if script.trim().is_empty() { None } else { Some(script) }
@@ -1170,7 +1293,10 @@ impl WebEngine {
         let hardening_ids: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         unsafe {
             let settings = webview.Settings().map_err(Webview2Error::WindowsError)?;
-            let _ = settings.SetAreDevToolsEnabled(true); let _ = settings.SetAreDefaultContextMenusEnabled(true);
+            // Disable WebView2's built-in Microsoft Edge DevTools window so F12
+            // and Inspect always open Bold's own native DevTools panel.
+            let _ = settings.SetAreDevToolsEnabled(false);
+            let _ = settings.SetAreDefaultContextMenusEnabled(true);
             let _ = settings.SetIsStatusBarEnabled(true); let _ = settings.SetIsZoomControlEnabled(true);
             let _ = settings.SetAreDefaultScriptDialogsEnabled(true); let _ = settings.SetIsBuiltInErrorPageEnabled(true);
             if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() { let _ = s3.SetAreBrowserAcceleratorKeysEnabled(true); }
@@ -1486,6 +1612,64 @@ impl WebEngine {
                 }
             }
             {
+                // Replace legacy Edge right-click context menu with Bold's modern themed menu.
+                if let Ok(wv11) = webview.cast::<ICoreWebView2_11>() {
+                    let tx_cm = tx.clone();
+                    let last_url_cm = Arc::clone(&last_url);
+                    let _ = wv11.add_ContextMenuRequested(
+                        &ContextMenuRequestedEventHandler::create(Box::new(move |_sender, args| {
+                            let Some(args) = args else { return Ok(()); };
+                            let _ = args.SetHandled(true);
+                            let mut link_url = None;
+                            let mut selection = None;
+                            let mut media_url = None;
+                            let mut is_editable = false;
+                            if let Ok(target) = args.ContextMenuTarget() {
+                                let mut has_link = BOOL(0);
+                                if target.HasLinkUri(&mut has_link).is_ok() && has_link.as_bool() {
+                                    let mut p = PWSTR::null();
+                                    if target.LinkUri(&mut p).is_ok() {
+                                        let s = take_pwstr(p);
+                                        if !s.is_empty() { link_url = Some(s); }
+                                    }
+                                }
+                                let mut has_sel = BOOL(0);
+                                if target.HasSelection(&mut has_sel).is_ok() && has_sel.as_bool() {
+                                    let mut p = PWSTR::null();
+                                    if target.SelectionText(&mut p).is_ok() {
+                                        let s = take_pwstr(p);
+                                        if !s.trim().is_empty() { selection = Some(s); }
+                                    }
+                                }
+                                let mut has_src = BOOL(0);
+                                if target.HasSourceUri(&mut has_src).is_ok() && has_src.as_bool() {
+                                    let mut p = PWSTR::null();
+                                    if target.SourceUri(&mut p).is_ok() {
+                                        let s = take_pwstr(p);
+                                        if !s.is_empty() { media_url = Some(s); }
+                                    }
+                                }
+                                let mut editable = BOOL(0);
+                                if target.IsEditable(&mut editable).is_ok() {
+                                    is_editable = editable.as_bool();
+                                }
+                            }
+                            let page_url = last_url_cm.lock().map(|u| u.clone()).unwrap_or_default();
+                            let _ = tx_cm.send(WebEvent::ContextMenu {
+                                tab_id,
+                                link_url,
+                                selection,
+                                media_url,
+                                is_editable,
+                                page_url,
+                            });
+                            Ok(())
+                        })),
+                        &mut token,
+                    );
+                }
+            }
+            {
                 let tx = tx.clone();
                 let shield = Arc::clone(&self.shield);
                 let last_url = Arc::clone(&last_url);
@@ -1631,6 +1815,24 @@ impl WebEngine {
         }
     }
     pub fn set_muted(&self, tab_id: u64, muted: bool) { if let Some(view) = self.views.get(&tab_id) { if let Ok(wv8) = view.webview.cast::<ICoreWebView2_8>() { unsafe { let _ = wv8.SetIsMuted(muted); } } } }
+    /// Updates the in-page Bold UI language (`ar` / `en`) on every open tab
+    /// so YouTube SponsorBlock toasts match the user's chosen language immediately.
+    pub fn set_language(&self, rtl: bool) {
+        let js = if rtl {
+            "window.__boldLang = 'ar';"
+        } else {
+            "window.__boldLang = 'en';"
+        };
+        let wide = CoTaskMemPWSTR::from(js);
+        for view in self.views.values() {
+            unsafe {
+                let _ = view.webview.ExecuteScript(
+                    *wide.as_ref().as_pcwstr(),
+                    &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))),
+                );
+            }
+        }
+    }
     pub fn shutdown(&mut self) { for (_, view) in self.views.drain() { unsafe { let _ = view.controller.Close(); } } for (_, view) in self.bg_download_views.drain() { unsafe { let _ = view.controller.Close(); } } if let Some(dir) = self.temp_dir.take() { for _ in 0..5 { if std::fs::remove_dir_all(&dir).is_ok() { break; } std::thread::sleep(std::time::Duration::from_millis(60)); } } }
 }
 

@@ -42,8 +42,9 @@ use crate::phishing::{PhishingGuard, PhishingVerdict};
 use crate::scanner::ScanVerdict;
 use crate::theme::{apply_theme, install_fonts, mix, ShapeStyle, Theme};
 use crate::ui::render_web_viewport;
+use crate::popup_menu::show_themed_popup_menu;
 use crate::webview::{
-    runtime_version, show_popup_menu, MenuEntry, ShellShortcut, WebEngine, WebEvent,
+    runtime_version, MenuEntry, ShellShortcut, WebEngine, WebEvent,
 };
 use crate::wolf::paint_wolf;
 use crate::worker::{build_net_config, BrowserWorker, WorkerEvent};
@@ -727,23 +728,16 @@ impl BrowserApp {
     }
 
     fn toggle_devtools(&mut self, ctx: &egui::Context) {
-        let Some(tab) = self.tabs.get(self.active_tab) else {
-            return;
-        };
-        if matches!(tab.content, PageContent::WebExternal) {
-            let id = tab.id;
-            if let Some(engine) = &self.engine {
-                if engine.open_devtools(id) {
-                    self.devtools.open = false;
-                }
-            }
-        } else {
-            self.devtools.open = !self.devtools.open;
-        }
+        // Always open Bold's own native DevTools panel instead of WebView2's
+        // Microsoft Edge DevTools window.
+        self.devtools.open = !self.devtools.open;
         let _ = ctx;
     }
 
     fn persist_preferences(&self) {
+        if let Some(engine) = &self.engine {
+            engine.set_language(self.prefs.language.rtl());
+        }
         if self.is_private {
             return;
         }
@@ -1454,6 +1448,24 @@ impl BrowserApp {
                         format!("Blocked phishing page: {url}")
                     };
                 }
+                WebEvent::ContextMenu {
+                    tab_id,
+                    link_url,
+                    selection,
+                    media_url,
+                    is_editable,
+                    page_url,
+                } => {
+                    self.open_web_context_menu(
+                        ctx,
+                        tab_id,
+                        link_url,
+                        selection,
+                        media_url,
+                        is_editable,
+                        page_url,
+                    );
+                }
             }
         }
         for (opener_id, url) in new_windows {
@@ -2001,7 +2013,12 @@ impl BrowserApp {
                 s.label()
             )));
         }
-        let Some(choice) = show_popup_menu(self.hwnd, &entries) else {
+        let Some(choice) = show_themed_popup_menu(
+            self.hwnd,
+            self.prefs.theme,
+            self.prefs.language.rtl(),
+            &entries,
+        ) else {
             return;
         };
         // 0 = header, 1..=10 = themes, 11 = separator, 12 = header, 13..=15 = shapes.
@@ -2026,18 +2043,32 @@ impl BrowserApp {
         if index >= self.tabs.len() {
             return;
         }
+        let ar = self.prefs.language.rtl();
         let (pinned, muted) = (self.tabs[index].pinned, self.tabs[index].muted);
-        let entries = vec![
-            MenuEntry::Action(if pinned { "Unpin tab".into() } else { "Pin tab".into() }),
-            MenuEntry::Action(if muted { "Unmute tab".into() } else { "Mute tab".into() }),
-            MenuEntry::Action("Duplicate tab".into()),
-            MenuEntry::Separator,
-            MenuEntry::Action("Move left".into()),
-            MenuEntry::Action("Move right".into()),
-            MenuEntry::Separator,
-            MenuEntry::Action("Close tab\tCtrl+W".into()),
-        ];
-        let Some(choice) = show_popup_menu(self.hwnd, &entries) else {
+        let entries = if ar {
+            vec![
+                MenuEntry::Action(if pinned { "إلغاء التثبيت".into() } else { "تثبيت التبويب".into() }),
+                MenuEntry::Action(if muted { "إلغاء كتم الصوت".into() } else { "كتم الصوت".into() }),
+                MenuEntry::Action("تكرار التبويب".into()),
+                MenuEntry::Separator,
+                MenuEntry::Action("تحريك لليسار".into()),
+                MenuEntry::Action("تحريك لليمين".into()),
+                MenuEntry::Separator,
+                MenuEntry::Action("إغلاق التبويب\tCtrl+W".into()),
+            ]
+        } else {
+            vec![
+                MenuEntry::Action(if pinned { "Unpin tab".into() } else { "Pin tab".into() }),
+                MenuEntry::Action(if muted { "Unmute tab".into() } else { "Mute tab".into() }),
+                MenuEntry::Action("Duplicate tab".into()),
+                MenuEntry::Separator,
+                MenuEntry::Action("Move left".into()),
+                MenuEntry::Action("Move right".into()),
+                MenuEntry::Separator,
+                MenuEntry::Action("Close tab\tCtrl+W".into()),
+            ]
+        };
+        let Some(choice) = show_themed_popup_menu(self.hwnd, self.prefs.theme, ar, &entries) else {
             return;
         };
         match choice {
@@ -2081,25 +2112,42 @@ impl BrowserApp {
     }
 
     fn open_main_menu(&mut self, ctx: &egui::Context) {
+        let ar = self.prefs.language.rtl();
         let header = match (&self.engine, &self.engine_version) {
             (Some(_), Some(v)) => format!("Bold {}  ·  WebView2 {v}", env!("CARGO_PKG_VERSION")),
             (Some(_), None) => format!("Bold {}  ·  WebView2", env!("CARGO_PKG_VERSION")),
             _ => format!("Bold {}  ·  built-in fallback engine", env!("CARGO_PKG_VERSION")),
         };
-        let entries = vec![
-            MenuEntry::Disabled(header),
-            MenuEntry::Separator,
-            MenuEntry::Action("New tab\tCtrl+T".into()),
-            MenuEntry::Action("Bookmarks".into()),
-            MenuEntry::Action("History\tCtrl+H".into()),
-            MenuEntry::Action("Downloads\tCtrl+J".into()),
-            MenuEntry::Separator,
-            MenuEntry::Action("Settings\tCtrl+,".into()),
-            MenuEntry::Action("DevTools\tF12".into()),
-            MenuEntry::Separator,
-            MenuEntry::Action("Close Bold".into()),
-        ];
-        match show_popup_menu(self.hwnd, &entries) {
+        let entries = if ar {
+            vec![
+                MenuEntry::Disabled(header),
+                MenuEntry::Separator,
+                MenuEntry::Action("تبويب جديد\tCtrl+T".into()),
+                MenuEntry::Action("الإشارات المرجعية".into()),
+                MenuEntry::Action("السجل\tCtrl+H".into()),
+                MenuEntry::Action("التحميلات\tCtrl+J".into()),
+                MenuEntry::Separator,
+                MenuEntry::Action("الإعدادات\tCtrl+,".into()),
+                MenuEntry::Action("أدوات المطور\tF12".into()),
+                MenuEntry::Separator,
+                MenuEntry::Action("إغلاق Bold".into()),
+            ]
+        } else {
+            vec![
+                MenuEntry::Disabled(header),
+                MenuEntry::Separator,
+                MenuEntry::Action("New tab\tCtrl+T".into()),
+                MenuEntry::Action("Bookmarks".into()),
+                MenuEntry::Action("History\tCtrl+H".into()),
+                MenuEntry::Action("Downloads\tCtrl+J".into()),
+                MenuEntry::Separator,
+                MenuEntry::Action("Settings\tCtrl+,".into()),
+                MenuEntry::Action("DevTools\tF12".into()),
+                MenuEntry::Separator,
+                MenuEntry::Action("Close Bold".into()),
+            ]
+        };
+        match show_themed_popup_menu(self.hwnd, self.prefs.theme, ar, &entries) {
             Some(2) => self.open_tab(NEW_TAB_URL.to_string(), true),
             Some(3) => self.open_tab(BOOKMARKS_URL.to_string(), true),
             Some(4) => self.open_tab(HISTORY_URL.to_string(), true),
@@ -2108,6 +2156,179 @@ impl BrowserApp {
             Some(8) => self.toggle_devtools(ctx),
             Some(10) => self.pending_close = true,
             _ => {}
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_web_context_menu(
+        &mut self,
+        ctx: &egui::Context,
+        tab_id: u64,
+        link_url: Option<String>,
+        selection: Option<String>,
+        media_url: Option<String>,
+        is_editable: bool,
+        page_url: String,
+    ) {
+        enum WebCtxAct {
+            OpenLinkNewTab(String),
+            CopyText(String),
+            SearchSelection(String),
+            OpenMediaNewTab(String),
+            ExecJs(&'static str),
+            Back,
+            Forward,
+            Reload,
+            Bookmark,
+            DevTools,
+        }
+        let ar = self.prefs.language.rtl();
+        let mut items: Vec<(MenuEntry, Option<WebCtxAct>)> = Vec::new();
+        let push_act = |items: &mut Vec<(MenuEntry, Option<WebCtxAct>)>, label: String, act: WebCtxAct| {
+            items.push((MenuEntry::Action(label), Some(act)));
+        };
+        let push_sep = |items: &mut Vec<(MenuEntry, Option<WebCtxAct>)>| {
+            if !items.is_empty() && !matches!(items.last(), Some((MenuEntry::Separator, _))) {
+                items.push((MenuEntry::Separator, None));
+            }
+        };
+
+        if let Some(link) = link_url {
+            push_act(
+                &mut items,
+                if ar { "فتح الرابط في تبويب جديد".into() } else { "Open link in new tab".into() },
+                WebCtxAct::OpenLinkNewTab(link.clone()),
+            );
+            push_act(
+                &mut items,
+                if ar { "نسخ عنوان الرابط".into() } else { "Copy link address".into() },
+                WebCtxAct::CopyText(link),
+            );
+            push_sep(&mut items);
+        }
+        if let Some(media) = media_url {
+            push_act(
+                &mut items,
+                if ar { "فتح الوسائط في تبويب جديد".into() } else { "Open media in new tab".into() },
+                WebCtxAct::OpenMediaNewTab(media.clone()),
+            );
+            push_act(
+                &mut items,
+                if ar { "نسخ رابط الوسائط".into() } else { "Copy media link".into() },
+                WebCtxAct::CopyText(media),
+            );
+            push_sep(&mut items);
+        }
+        if let Some(sel) = selection {
+            let preview: String = sel.trim().chars().take(20).collect();
+            push_act(
+                &mut items,
+                if ar { "نسخ\tCtrl+C".into() } else { "Copy\tCtrl+C".into() },
+                WebCtxAct::CopyText(sel.clone()),
+            );
+            push_act(
+                &mut items,
+                if ar {
+                    format!("البحث عن «{preview}»")
+                } else {
+                    format!("Search for \"{preview}\"")
+                },
+                WebCtxAct::SearchSelection(sel),
+            );
+            push_sep(&mut items);
+        }
+        if is_editable {
+            push_act(
+                &mut items,
+                if ar { "قص\tCtrl+X".into() } else { "Cut\tCtrl+X".into() },
+                WebCtxAct::ExecJs("document.execCommand('cut')"),
+            );
+            push_act(
+                &mut items,
+                if ar { "نسخ\tCtrl+C".into() } else { "Copy\tCtrl+C".into() },
+                WebCtxAct::ExecJs("document.execCommand('copy')"),
+            );
+            push_act(
+                &mut items,
+                if ar { "لصق\tCtrl+V".into() } else { "Paste\tCtrl+V".into() },
+                WebCtxAct::ExecJs("navigator.clipboard && navigator.clipboard.readText().then(function(t){document.execCommand('insertText',false,t);}).catch(function(){document.execCommand('paste');})"),
+            );
+            push_act(
+                &mut items,
+                if ar { "تحديد الكل\tCtrl+A".into() } else { "Select all\tCtrl+A".into() },
+                WebCtxAct::ExecJs("document.execCommand('selectAll')"),
+            );
+            push_sep(&mut items);
+        }
+
+        push_act(
+            &mut items,
+            if ar { "رجوع\tAlt+Left".into() } else { "Back\tAlt+Left".into() },
+            WebCtxAct::Back,
+        );
+        push_act(
+            &mut items,
+            if ar { "للأمام\tAlt+Right".into() } else { "Forward\tAlt+Right".into() },
+            WebCtxAct::Forward,
+        );
+        push_act(
+            &mut items,
+            if ar { "إعادة تحميل\tCtrl+R".into() } else { "Reload\tCtrl+R".into() },
+            WebCtxAct::Reload,
+        );
+        push_sep(&mut items);
+        push_act(
+            &mut items,
+            if ar { "حفظ كإشارة مرجعية\tCtrl+D".into() } else { "Bookmark page\tCtrl+D".into() },
+            WebCtxAct::Bookmark,
+        );
+        if !page_url.is_empty() {
+            push_act(
+                &mut items,
+                if ar { "نسخ رابط الصفحة".into() } else { "Copy page URL".into() },
+                WebCtxAct::CopyText(page_url),
+            );
+        }
+        push_sep(&mut items);
+        push_act(
+            &mut items,
+            if ar { "فحص العنصر (DevTools)\tF12".into() } else { "Inspect (DevTools)\tF12".into() },
+            WebCtxAct::DevTools,
+        );
+
+        let entries: Vec<MenuEntry> = items.iter().map(|(e, _)| e.clone()).collect();
+        let Some(choice) = show_themed_popup_menu(self.hwnd, self.prefs.theme, ar, &entries) else {
+            return;
+        };
+        let Some((_, Some(action))) = items.into_iter().nth(choice) else {
+            return;
+        };
+        match action {
+            WebCtxAct::OpenLinkNewTab(u) | WebCtxAct::OpenMediaNewTab(u) => {
+                self.open_tab(u, true);
+            }
+            WebCtxAct::CopyText(text) => {
+                ctx.copy_text(text);
+                self.status_banner = if ar {
+                    "تم النسخ إلى الحافظة".to_string()
+                } else {
+                    "Copied to clipboard".to_string()
+                };
+            }
+            WebCtxAct::SearchSelection(q) => {
+                let target = resolve_omnibox_input(&q, &self.prefs.search_engine, self.prefs.https_only);
+                self.open_tab(target, true);
+            }
+            WebCtxAct::ExecJs(js) => {
+                if let Some(engine) = &self.engine {
+                    engine.execute_script(tab_id, js);
+                }
+            }
+            WebCtxAct::Back => self.go_back(),
+            WebCtxAct::Forward => self.go_forward(),
+            WebCtxAct::Reload => self.reload_active(),
+            WebCtxAct::Bookmark => self.toggle_bookmark_current(),
+            WebCtxAct::DevTools => self.toggle_devtools(ctx),
         }
     }
 

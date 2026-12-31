@@ -646,24 +646,25 @@ pub fn hardening_script(seed: u32, options: HardeningOptions) -> Option<String> 
           return h >>> 0;
         };
         var host = (G.location && G.location.hostname) ? String(G.location.hostname).toLowerCase() : '';
+        var ref = G.document && G.document.referrer ? String(G.document.referrer) : '';
+        var refHost = '';
+        if (ref) {
+          var m = /^https?:\/\/([^\/:?#]+)/i.exec(ref);
+          refHost = m ? m[1].toLowerCase() : '';
+        }
         var hcKey = '_cc';
         var prevHc = null;
         try { prevHc = G.sessionStorage ? G.sessionStorage.getItem(hcKey) : null; } catch (e) {}
         var idx;
-        if (prevHc !== null && prevHc !== '') {
+        if (refHost && host && refHost !== host) {
+          // Cross-origin navigation/redirect: lexicographical order guarantees
+          // A -> B and B -> A ALWAYS receive opposite core counts (4 vs 8),
+          // even on repeated visits in the same session.
+          idx = host < refHost ? 0 : 1;
+        } else if (prevHc !== null && prevHc !== '') {
           idx = ((parseInt(prevHc, 10) || 0) + 1) & 1;
         } else {
           idx = host ? (hostHash(host) & 1) : (SEED & 1);
-          try {
-            var ref = G.document && G.document.referrer ? String(G.document.referrer) : '';
-            if (ref) {
-              var m = /^https?:\/\/([^\/:?#]+)/i.exec(ref);
-              var refHost = m ? m[1].toLowerCase() : '';
-              if (refHost && refHost !== host && (hostHash(refHost) & 1) === idx) {
-                idx ^= 1;
-              }
-            }
-          } catch (e) {}
         }
         try { if (G.sessionStorage) { G.sessionStorage.setItem(hcKey, String(idx)); } } catch (e) {}
         coreCount = idx ? 8 : 4;

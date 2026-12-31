@@ -161,6 +161,11 @@ pub fn set_rtl(on: bool) {
     RTL.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Returns `true` when the active UI language is Arabic (RTL).
+pub fn is_rtl() -> bool {
+    RTL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// True when the UI is laid out right-to-left (Arabic).
 pub fn rtl_active() -> bool {
     RTL.load(std::sync::atomic::Ordering::Relaxed)

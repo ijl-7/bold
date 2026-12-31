@@ -9,6 +9,7 @@ pub mod icons;
 pub mod pages;
 pub mod passwords;
 pub mod phishing;
+pub mod popup_menu;
 pub mod scanner;
 pub mod theme;
 pub mod ui;

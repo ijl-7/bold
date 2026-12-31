@@ -18,12 +18,12 @@ fn parse_args() -> LaunchOptions {
             "--private" | "--incognito" | "-p" => opts.private = true,
             "--new-window" | "-n" => opts.new_window = true,
             "--help" | "-h" => {
-                println!("Bold v0.1.0");
+                println!("Bold v0.2.0");
                 println!("Usage: bold-browser [--private] [--new-window] [URL...]");
                 std::process::exit(0);
             }
             "--version" | "-V" => {
-                println!("bold-browser 0.1.0");
+                println!("bold-browser 0.2.0");
                 std::process::exit(0);
             }
             other if !other.starts_with('-') => opts.initial_urls.push(other.to_string()),
