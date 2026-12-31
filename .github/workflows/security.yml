@@ -1,0 +1,42 @@
+name: Security Audit & Fuzzing
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly security audit & parser fuzzing every Sunday at 03:00 UTC.
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+
+env:
+  RUSTFLAGS: "--cfg reqwest_unstable"
+
+jobs:
+  audit:
+    name: Cargo Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  fuzz-bold-engine:
+    name: Fuzz bold-engine HTML/CSS (weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@nightly
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Fuzz HTML & CSS parser (60s each)
+        working-directory: crates/bold-engine
+        run: |
+          cargo +nightly fuzz run fuzz_html -- -max_total_time=60
+          cargo +nightly fuzz run fuzz_css -- -max_total_time=60

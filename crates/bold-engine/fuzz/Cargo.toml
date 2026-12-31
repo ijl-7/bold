@@ -1,0 +1,26 @@
+[package]
+name = "bold-engine-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+bold-engine = { path = ".." }
+
+[[bin]]
+name = "fuzz_html"
+path = "fuzz_targets/fuzz_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_css"
+path = "fuzz_targets/fuzz_css.rs"
+test = false
+doc = false
+bench = false
