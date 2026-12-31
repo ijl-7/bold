@@ -259,6 +259,26 @@ pub fn find_app_window() -> Option<HWND> {
     if search.found.0.is_null() { None } else { Some(search.found) }
 }
 
+/// Deletes orphaned `%TEMP%\BoldPrivate-*` directories left behind by prior
+/// crashed Private sessions. Active private sessions from other running Bold
+/// processes hold open file locks and are skipped harmlessly.
+fn cleanup_orphaned_private_profiles() {
+    let my_prefix = format!("BoldPrivate-{}-", std::process::id());
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with("BoldPrivate-") && !name_str.starts_with(&my_prefix) {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+        }
+    }
+}
+
 fn user_data_dir(private: bool) -> PathBuf {
     if private {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
@@ -1090,6 +1110,7 @@ fn set_background(controller: &ICoreWebView2Controller, dark: bool) {
 impl WebEngine {
     pub fn new(parent: Option<HWND>, private: bool, shield: Arc<Shield>, phishing: Arc<PhishingGuard>, _dark: bool) -> std::result::Result<Self, String> {
         unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
+        cleanup_orphaned_private_profiles();
         let parent = parent.filter(|h| !h.0.is_null()).or_else(find_app_window).ok_or_else(|| "Bold window handle is not available".to_string())?;
         let folder = user_data_dir(private);
         let environment = create_environment(&folder).map_err(|e| format!("{e:?}"))?;
