@@ -76,13 +76,17 @@ pub enum WorkerEvent {
         ok: bool,
         latest: String,
         download_url: String,
+        sums_url: String,
+        sig_url: String,
         notes: String,
         message: String,
     },
-    /// Result of downloading an update installer/executable.
+    /// Result of downloading and cryptographically verifying an update asset.
     UpdateDownloaded {
         ok: bool,
+        verified: bool,
         path: String,
+        sha256: String,
         message: String,
     },
     /// Result of downloading/unpacking a Chrome extension (.crx, .zip, CWS URL or folder).
@@ -1286,6 +1290,8 @@ impl BrowserWorker {
                     ok: false,
                     latest: String::new(),
                     download_url: String::new(),
+                    sums_url: String::new(),
+                    sig_url: String::new(),
                     notes: String::new(),
                     message: "Set a valid GitHub repository (owner/repo) to check for updates.".to_string(),
                 });
@@ -1341,7 +1347,25 @@ impl BrowserWorker {
                     .and_then(|p| p.to_str().map(|s| s.to_ascii_lowercase().contains("\\programs\\bold\\")))
                     .unwrap_or(false);
                 let mut download_url = String::new();
+                let mut sums_url = String::new();
+                let mut sig_url = String::new();
                 if let Some(assets) = value.get("assets").and_then(|v| v.as_array()) {
+                    for asset in assets {
+                        let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or_default();
+                        let lower = name.to_ascii_lowercase();
+                        let url = asset
+                            .get("browser_download_url")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default();
+                        if url.is_empty() {
+                            continue;
+                        }
+                        if lower == "sha256sums.txt" {
+                            sums_url = url.to_string();
+                        } else if lower == "sha256sums.txt.sig" || lower == "sha256sums.txt.minisig" {
+                            sig_url = url.to_string();
+                        }
+                    }
                     #[cfg(target_os = "windows")]
                     {
                         let mut setup_url: Option<&str> = None;
@@ -1400,11 +1424,11 @@ impl BrowserWorker {
                         }
                     }
                 }
-                Ok::<_, String>((tag, download_url, notes))
+                Ok::<_, String>((tag, download_url, sums_url, sig_url, notes))
             }
             .await;
             match result {
-                Ok((latest, download_url, notes)) => {
+                Ok((latest, download_url, sums_url, sig_url, notes)) => {
                     let newer = version_tuple(&latest) > version_tuple(&current);
                     let message = if newer {
                         format!("Update available: v{latest}")
@@ -1415,6 +1439,8 @@ impl BrowserWorker {
                         ok: true,
                         latest: if newer { latest } else { String::new() },
                         download_url,
+                        sums_url,
+                        sig_url,
                         notes,
                         message,
                     });
@@ -1424,6 +1450,8 @@ impl BrowserWorker {
                         ok: false,
                         latest: String::new(),
                         download_url: String::new(),
+                        sums_url: String::new(),
+                        sig_url: String::new(),
                         notes: String::new(),
                         message: format!("Update check failed: {err}"),
                     });
@@ -1433,21 +1461,25 @@ impl BrowserWorker {
         });
     }
 
-    /// Downloads a new browser executable into a temp folder so the host can
-    /// swap it in and restart.
-    pub fn download_update_async(&self, url: String, version: String) {
+    /// Downloads a new browser release asset, verifies its Ed25519-signed
+    /// `SHA256SUMS.txt` manifest, streaming SHA-256 digest, and (on Windows)
+    /// Authenticode signature before allowing execution. Fails closed and
+    /// deletes the downloaded file on any verification error.
+    pub fn download_update_async(
+        &self,
+        url: String,
+        sums_url: String,
+        sig_url: String,
+        version: String,
+    ) {
         let client = self.client();
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
         self.runtime.spawn(async move {
-            // Keep the original asset name (e.g. BoldSetup.exe vs
-            // bold-browser.exe) so the installer can tell a setup package from
-            // a portable executable and pick the right install path.
             let asset_name = Url::parse(&url)
                 .ok()
                 .and_then(|u| u.path_segments().and_then(|s| s.last().map(|x| x.to_string())))
                 .map(|n| sanitize_filename(&n, "bold-browser.exe"))
-                .filter(|n| n.to_ascii_lowercase().ends_with(".exe"))
                 .unwrap_or_else(|| "bold-browser.exe".to_string());
             let safe_ver: String = version
                 .trim_start_matches('v')
@@ -1460,50 +1492,105 @@ impl BrowserWorker {
                 .join("BoldUpdate")
                 .join(format!("{safe_ver}-{asset_name}"));
             let result = async {
-                let parsed = Url::parse(&url).map_err(|e| e.to_string())?;
-                if parsed.scheme() != "https" {
-                    return Err("Refused non-HTTPS update URL.".to_string());
-                }
-                let host = parsed
-                    .host_str()
-                    .unwrap_or_default()
-                    .trim_end_matches('.')
-                    .to_ascii_lowercase();
-                let is_github_host = host == "github.com"
-                    || host.ends_with(".github.com")
-                    || host.ends_with(".githubusercontent.com");
-                if !is_github_host {
-                    return Err(format!("Refused update download from untrusted host: {host}"));
-                }
-                let resp = client
-                    .fetch(FetchRequest::get(parsed).max_bytes(160 * 1024 * 1024))
+                // 1. Fail closed if no valid Ed25519 public key was embedded at build time.
+                let pubkey_bytes = embedded_update_public_key()?;
+
+                // 2. Enforce strict HTTPS + exact GitHub host allowlist on all 3 URLs.
+                let asset_parsed = validate_update_url(&url)?;
+                let sums_parsed = validate_update_url(&sums_url)?;
+                let sig_parsed = validate_update_url(&sig_url)?;
+
+                // 3. Download signed manifest (SHA256SUMS.txt) and Ed25519 signature.
+                let sums_resp = client
+                    .fetch(FetchRequest::get(sums_parsed).max_bytes(256 * 1024))
                     .await
-                    .map_err(|e| e.to_string())?;
-                if !(200..300).contains(&resp.status) {
-                    return Err(format!("HTTP {}", resp.status));
+                    .map_err(|e| format!("Failed to fetch SHA256SUMS.txt: {e}"))?;
+                if !(200..300).contains(&sums_resp.status) {
+                    return Err(format!("SHA256SUMS.txt HTTP {}", sums_resp.status));
                 }
+                let sig_resp = client
+                    .fetch(FetchRequest::get(sig_parsed).max_bytes(8 * 1024))
+                    .await
+                    .map_err(|e| format!("Failed to fetch SHA256SUMS.txt.sig: {e}"))?;
+                if !(200..300).contains(&sig_resp.status) {
+                    return Err(format!("SHA256SUMS.txt.sig HTTP {}", sig_resp.status));
+                }
+
+                // 4. Stream the release asset to disk while hashing SHA-256 incrementally.
                 if let Some(parent) = dest.parent() {
                     let _ = tokio::fs::create_dir_all(parent).await;
                 }
-                tokio::fs::write(&dest, &resp.body)
+                let mut stream_resp = client
+                    .open_stream(FetchRequest::get(asset_parsed))
+                    .await
+                    .map_err(|e| format!("Failed to download update asset: {e}"))?;
+                if !(200..300).contains(&stream_resp.status) {
+                    return Err(format!("Update asset HTTP {}", stream_resp.status));
+                }
+                let mut file = tokio::fs::File::create(&dest)
                     .await
                     .map_err(|e| e.to_string())?;
-                Ok(())
+                let mut hasher = Sha256::new();
+                let mut received: u64 = 0;
+                const MAX_UPDATE_BYTES: u64 = 160 * 1024 * 1024;
+                while let Some(chunk) = stream_resp
+                    .chunk()
+                    .await
+                    .map_err(|e| e.to_string())?
+                {
+                    received = received.saturating_add(chunk.len() as u64);
+                    if received > MAX_UPDATE_BYTES {
+                        return Err("Update asset exceeds maximum allowed size (160 MB).".to_string());
+                    }
+                    hasher.update(&chunk);
+                    file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+                }
+                file.flush().await.map_err(|e| e.to_string())?;
+                drop(file);
+
+                let digest: [u8; 32] = hasher.finalize().into();
+                let sha_hex = digest
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>();
+
+                // 5. Verify Ed25519 signature over SHA256SUMS.txt + exact asset SHA-256 match.
+                verify_signed_manifest_and_hash(
+                    &pubkey_bytes,
+                    &sums_resp.body,
+                    &sig_resp.body,
+                    &asset_name,
+                    &digest,
+                )?;
+
+                // 6. On Windows, verify Authenticode signature via WinVerifyTrust.
+                verify_windows_authenticode(&dest)?;
+
+                // 7. Tag downloaded file with Mark-of-the-Web on Windows.
+                write_motw_zone_identifier(&dest);
+
+                Ok::<String, String>(sha_hex)
             }
             .await;
             match result {
-                Ok(()) => {
+                Ok(sha256) => {
                     let _ = tx.send(WorkerEvent::UpdateDownloaded {
                         ok: true,
+                        verified: true,
                         path: dest.display().to_string(),
-                        message: "Update downloaded".to_string(),
+                        sha256,
+                        message: "Update verified (Ed25519 + SHA-256)".to_string(),
                     });
                 }
                 Err(err) => {
+                    // Fail closed: always remove unverified/tampered file from disk.
+                    let _ = tokio::fs::remove_file(&dest).await;
                     let _ = tx.send(WorkerEvent::UpdateDownloaded {
                         ok: false,
+                        verified: false,
                         path: String::new(),
-                        message: format!("Update download failed: {err}"),
+                        sha256: String::new(),
+                        message: format!("Update verification failed: {err}"),
                     });
                 }
             }
@@ -1791,5 +1878,337 @@ pub fn build_net_config(https_only: bool, allow_http3: bool, doh: DohProvider) -
         allow_http3,
         doh,
         ..NetConfig::default()
+    }
+}
+
+/// Build-time Ed25519 public key (64 hex characters = 32 bytes) used to verify
+/// `SHA256SUMS.txt.sig` for automatic updates. Release builds fail closed if
+/// this env var is not configured at build time.
+const EMBEDDED_UPDATE_PUBLIC_KEY_HEX: Option<&str> = option_env!("BOLD_UPDATE_PUBLIC_KEY");
+
+fn decode_hex_fixed<const N: usize>(raw: &str) -> Result<[u8; N], String> {
+    let trimmed = raw.trim();
+    if trimmed.len() != N * 2 {
+        return Err(format!("Expected {} hex characters, got {}", N * 2, trimmed.len()));
+    }
+    let mut out = [0u8; N];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&trimmed[i * 2..i * 2 + 2], 16)
+            .map_err(|_| "Invalid hex encoding".to_string())?;
+    }
+    Ok(out)
+}
+
+/// Returns the build-embedded Ed25519 public key, failing closed if absent.
+pub fn embedded_update_public_key() -> Result<[u8; 32], String> {
+    let hex = EMBEDDED_UPDATE_PUBLIC_KEY_HEX
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            "No update signing public key embedded in this build (BOLD_UPDATE_PUBLIC_KEY not set); refusing unverified update."
+                .to_string()
+        })?;
+    decode_hex_fixed::<32>(hex)
+}
+
+/// Strict HTTPS + exact GitHub host allowlist for updater downloads.
+pub fn validate_update_url(raw: &str) -> Result<Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Missing required update URL (asset, SHA256SUMS.txt, or signature).".to_string());
+    }
+    let parsed = Url::parse(trimmed).map_err(|e| format!("Invalid update URL: {e}"))?;
+    if parsed.scheme() != "https" {
+        return Err("Refused non-HTTPS update URL.".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .unwrap_or_default()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let allowed = matches!(
+        host.as_str(),
+        "github.com"
+            | "api.github.com"
+            | "objects.githubusercontent.com"
+            | "release-assets.githubusercontent.com"
+    );
+    if !allowed {
+        return Err(format!("Refused update download from untrusted host: {host}"));
+    }
+    Ok(parsed)
+}
+
+/// Verifies an Ed25519 signature over `SHA256SUMS.txt` and confirms that
+/// `asset_name`'s streaming SHA-256 digest matches the signed manifest entry.
+pub fn verify_signed_manifest_and_hash(
+    pubkey_bytes: &[u8; 32],
+    manifest_bytes: &[u8],
+    sig_bytes: &[u8],
+    asset_name: &str,
+    actual_sha256: &[u8; 32],
+) -> Result<(), String> {
+    use ed25519_dalek::{Signature, VerifyingKey};
+
+    let verifying_key = VerifyingKey::from_bytes(pubkey_bytes)
+        .map_err(|e| format!("Invalid Ed25519 public key: {e}"))?;
+
+    // Accept either raw 64-byte Ed25519 signature or 128-char hex-encoded signature.
+    let sig_arr: [u8; 64] = if sig_bytes.len() == 64 {
+        let mut arr = [0u8; 64];
+        arr.copy_from_slice(sig_bytes);
+        arr
+    } else if let Ok(text) = std::str::from_utf8(sig_bytes) {
+        decode_hex_fixed::<64>(text)
+            .map_err(|_| "Invalid Ed25519 signature format (expected 64 raw bytes or 128 hex chars).".to_string())?
+    } else {
+        return Err("Invalid Ed25519 signature length.".to_string());
+    };
+    let signature = Signature::from_bytes(&sig_arr);
+    verifying_key
+        .verify_strict(manifest_bytes, &signature)
+        .map_err(|_| "Ed25519 signature verification failed for SHA256SUMS.txt.".to_string())?;
+
+    let manifest_text = std::str::from_utf8(manifest_bytes)
+        .map_err(|_| "SHA256SUMS.txt is not valid UTF-8.".to_string())?;
+    let target_lower = asset_name.to_ascii_lowercase();
+    let mut expected: Option<[u8; 32]> = None;
+    for line in manifest_text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let Some(hash_hex) = parts.next() else { continue };
+        let Some(raw_file) = parts.next() else { continue };
+        let file_clean = raw_file
+            .trim_start_matches('*')
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(raw_file)
+            .to_ascii_lowercase();
+        if file_clean == target_lower {
+            expected = Some(
+                decode_hex_fixed::<32>(hash_hex)
+                    .map_err(|_| format!("Malformed SHA-256 hash in SHA256SUMS.txt for {asset_name}"))?,
+            );
+            break;
+        }
+    }
+    let expected = expected.ok_or_else(|| {
+        format!("Asset '{asset_name}' not listed in signed SHA256SUMS.txt.")
+    })?;
+
+    // Constant-time comparison of the 32-byte SHA-256 digest.
+    let mut diff = 0u8;
+    for (a, b) in expected.iter().zip(actual_sha256.iter()) {
+        diff |= a ^ b;
+    }
+    if diff != 0 {
+        return Err(format!("SHA-256 mismatch for '{asset_name}' — downloaded file may be tampered."));
+    }
+    Ok(())
+}
+
+/// Verifies the Windows Authenticode signature on a downloaded update binary
+/// using `WinVerifyTrust` (`wintrust.dll`). Fails closed if untrusted or unsigned.
+#[cfg(target_os = "windows")]
+pub fn verify_windows_authenticode(path: &std::path::Path) -> Result<(), String> {
+    use windows::core::{s, w};
+    use windows::Win32::Foundation::FreeLibrary;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+    #[repr(C)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    #[repr(C)]
+    struct WintrustFileInfo {
+        cb_struct: u32,
+        pcwsz_file_path: *const u16,
+        h_file: *mut core::ffi::c_void,
+        pg_known_subject: *const Guid,
+    }
+
+    #[repr(C)]
+    struct WintrustData {
+        cb_struct: u32,
+        p_policy_callback_data: *mut core::ffi::c_void,
+        p_sip_client_data: *mut core::ffi::c_void,
+        dw_ui_choice: u32,
+        fdw_revocation_checks: u32,
+        dw_union_choice: u32,
+        p_file: *mut WintrustFileInfo,
+        dw_state_action: u32,
+        h_wvt_state_data: *mut core::ffi::c_void,
+        pwsz_url_reference: *const u16,
+        dw_prov_flags: u32,
+        dw_ui_context: u32,
+        p_signature_settings: *mut core::ffi::c_void,
+    }
+
+    // WINTRUST_ACTION_GENERIC_VERIFY_V2 = {00AAC56B-CD44-11d0-8CC2-00C04FC295EE}
+    let mut action_guid = Guid {
+        data1: 0x00AA_C56B,
+        data2: 0xCD44,
+        data3: 0x11D0,
+        data4: [0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE],
+    };
+
+    let wide_path: Vec<u16> = path
+        .as_os_str()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let mut file_info = WintrustFileInfo {
+        cb_struct: std::mem::size_of::<WintrustFileInfo>() as u32,
+        pcwsz_file_path: wide_path.as_ptr(),
+        h_file: std::ptr::null_mut(),
+        pg_known_subject: std::ptr::null(),
+    };
+    let mut trust_data = WintrustData {
+        cb_struct: std::mem::size_of::<WintrustData>() as u32,
+        p_policy_callback_data: std::ptr::null_mut(),
+        p_sip_client_data: std::ptr::null_mut(),
+        dw_ui_choice: 2,          // WTD_UI_NONE
+        fdw_revocation_checks: 0, // WTD_REVOKE_NONE (online revocation can fail offline)
+        dw_union_choice: 1,       // WTD_CHOICE_FILE
+        p_file: &mut file_info,
+        dw_state_action: 1,       // WTD_STATEACTION_VERIFY
+        h_wvt_state_data: std::ptr::null_mut(),
+        pwsz_url_reference: std::ptr::null(),
+        dw_prov_flags: 0x0000_0080, // WTD_REVOCATION_CHECK_NONE
+        dw_ui_context: 0,
+        p_signature_settings: std::ptr::null_mut(),
+    };
+
+    unsafe {
+        let lib = LoadLibraryW(w!("wintrust.dll"))
+            .map_err(|_| "Could not load wintrust.dll for Authenticode verification.".to_string())?;
+        let proc = GetProcAddress(lib, s!("WinVerifyTrust"));
+        let status = if let Some(p) = proc {
+            let verify_fn: unsafe extern "system" fn(
+                *mut core::ffi::c_void,
+                *mut Guid,
+                *mut WintrustData,
+            ) -> i32 = std::mem::transmute(p);
+            let s = verify_fn(
+                usize::MAX as *mut core::ffi::c_void, // INVALID_HANDLE_VALUE
+                &mut action_guid,
+                &mut trust_data,
+            );
+            // Release WVT state data cleanly.
+            trust_data.dw_state_action = 2; // WTD_STATEACTION_CLOSE
+            let _ = verify_fn(
+                usize::MAX as *mut core::ffi::c_void,
+                &mut action_guid,
+                &mut trust_data,
+            );
+            s
+        } else {
+            let _ = FreeLibrary(lib);
+            return Err("WinVerifyTrust entry point missing in wintrust.dll.".to_string());
+        };
+        let _ = FreeLibrary(lib);
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(format!(
+                "Authenticode signature verification failed (WinVerifyTrust status 0x{:08X}).",
+                status as u32
+            ))
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn verify_windows_authenticode(_path: &std::path::Path) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn updater_accepts_valid_signed_manifest_and_rejects_tampering_or_wrong_sig() {
+        let signing_key = SigningKey::from_bytes(&[0x42u8; 32]);
+        let pubkey_bytes = signing_key.verifying_key().to_bytes();
+
+        let payload = b"authentic-bold-installer-payload-v0.3.1";
+        let actual_hash: [u8; 32] = Sha256::digest(payload).into();
+        let hash_hex: String = actual_hash.iter().map(|b| format!("{b:02x}")).collect();
+        let manifest = format!("{hash_hex}  BoldSetup.exe\n");
+        let sig = signing_key.sign(manifest.as_bytes()).to_bytes();
+
+        // 1. Valid signature + matching SHA-256 -> accepted (raw 64B and hex 128B).
+        assert!(verify_signed_manifest_and_hash(
+            &pubkey_bytes,
+            manifest.as_bytes(),
+            &sig,
+            "BoldSetup.exe",
+            &actual_hash,
+        )
+        .is_ok());
+        let sig_hex: String = sig.iter().map(|b| format!("{b:02x}")).collect();
+        assert!(verify_signed_manifest_and_hash(
+            &pubkey_bytes,
+            manifest.as_bytes(),
+            sig_hex.as_bytes(),
+            "BoldSetup.exe",
+            &actual_hash,
+        )
+        .is_ok());
+
+        // 2. Tampered file hash -> rejected.
+        let mut tampered_hash = actual_hash;
+        tampered_hash[0] ^= 0xFF;
+        assert!(verify_signed_manifest_and_hash(
+            &pubkey_bytes,
+            manifest.as_bytes(),
+            &sig,
+            "BoldSetup.exe",
+            &tampered_hash,
+        )
+        .is_err());
+
+        // 3. Wrong signature / wrong signing key -> rejected.
+        let wrong_key = SigningKey::from_bytes(&[0x99u8; 32]);
+        let wrong_sig = wrong_key.sign(manifest.as_bytes()).to_bytes();
+        assert!(verify_signed_manifest_and_hash(
+            &pubkey_bytes,
+            manifest.as_bytes(),
+            &wrong_sig,
+            "BoldSetup.exe",
+            &actual_hash,
+        )
+        .is_err());
+
+        // 4. Tampered manifest -> rejected.
+        let tampered_manifest = format!("{hash_hex}  EvilSetup.exe\n");
+        assert!(verify_signed_manifest_and_hash(
+            &pubkey_bytes,
+            tampered_manifest.as_bytes(),
+            &sig,
+            "BoldSetup.exe",
+            &actual_hash,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn updater_enforces_strict_https_github_host_allowlist() {
+        assert!(validate_update_url("https://github.com/ijl-7/bold/releases/download/v0.3.0/BoldSetup.exe").is_ok());
+        assert!(validate_update_url("https://objects.githubusercontent.com/github-production-release-asset/123").is_ok());
+        assert!(validate_update_url("http://github.com/ijl-7/bold/releases/download/v0.3.0/BoldSetup.exe").is_err());
+        assert!(validate_update_url("https://evil.example.com/BoldSetup.exe").is_err());
+        assert!(validate_update_url("https://raw.githubusercontent.com/ijl-7/bold/main/BoldSetup.exe").is_err());
     }
 }

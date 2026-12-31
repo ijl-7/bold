@@ -101,6 +101,8 @@ pub struct BrowserApp {
     update_message: String,
     update_latest: String,
     update_url: String,
+    update_sums_url: String,
+    update_sig_url: String,
     update_notes: String,
     update_downloading: bool,
     update_install_ready: bool,
@@ -317,6 +319,8 @@ impl BrowserApp {
             update_message: String::new(),
             update_latest: String::new(),
             update_url: String::new(),
+            update_sums_url: String::new(),
+            update_sig_url: String::new(),
             update_notes: String::new(),
             update_downloading: false,
             update_install_ready: false,
@@ -956,6 +960,8 @@ impl BrowserApp {
                     ok,
                     latest,
                     download_url,
+                    sums_url,
+                    sig_url,
                     notes,
                     message,
                 } => {
@@ -965,6 +971,8 @@ impl BrowserApp {
                     if ok && !latest.is_empty() {
                         self.update_latest = latest.clone();
                         self.update_url = download_url;
+                        self.update_sums_url = sums_url;
+                        self.update_sig_url = sig_url;
                         self.update_notes = notes;
                         self.update_install_ready = false;
                         self.update_downloading = false;
@@ -974,15 +982,25 @@ impl BrowserApp {
                     } else if ok {
                         self.update_latest.clear();
                         self.update_url.clear();
+                        self.update_sums_url.clear();
+                        self.update_sig_url.clear();
                         self.update_notes.clear();
                         self.update_prompt_visible = false;
                     }
                 }
-                WorkerEvent::UpdateDownloaded { ok, path, message } => {
+                WorkerEvent::UpdateDownloaded {
+                    ok,
+                    verified,
+                    path,
+                    sha256,
+                    message,
+                } => {
                     self.update_downloading = false;
                     self.update_message = message;
-                    if ok && !path.is_empty() {
-                        self.install_downloaded_update(ctx, &path);
+                    if ok && verified && !path.is_empty() {
+                        self.install_downloaded_update(ctx, &path, verified, &sha256);
+                    } else if !ok {
+                        self.status_banner = self.update_message.clone();
                     }
                 }
                 WorkerEvent::ExtensionReady {
@@ -1057,13 +1075,27 @@ impl BrowserApp {
         }
     }
 
-    /// Launches a freshly downloaded update and closes Bold so the new build
-    /// can take over: an installer runs silently, a portable exe is swapped
-    /// in by a tiny batch helper once this process has exited.
-    fn install_downloaded_update(&mut self, ctx: &egui::Context, path: &str) {
+    /// Launches a cryptographically verified update after user consent and closes
+    /// Bold so the new build can take over. Refuses execution if `verified` is false.
+    fn install_downloaded_update(
+        &mut self,
+        ctx: &egui::Context,
+        path: &str,
+        verified: bool,
+        sha256: &str,
+    ) {
+        if !verified {
+            let _ = std::fs::remove_file(path);
+            self.update_install_ready = false;
+            self.update_message = "Refused unverified update package.".to_string();
+            return;
+        }
         self.update_install_ready = true;
         self.update_prompt_visible = false;
-        self.update_message = "Update downloaded — installing now...".to_string();
+        let short_hash: String = sha256.chars().take(12).collect();
+        self.update_message = format!(
+            "Verified (Ed25519 + SHA-256 {short_hash}…) — installing now..."
+        );
         #[cfg(target_os = "windows")]
         {
             let lower = path.to_ascii_lowercase();
@@ -1857,8 +1889,12 @@ impl BrowserApp {
                     if !self.update_url.is_empty() && !self.update_downloading {
                         self.update_downloading = true;
                         self.update_message = "Downloading update...".to_string();
-                        self.worker
-                            .download_update_async(self.update_url.clone(), self.update_latest.clone());
+                        self.worker.download_update_async(
+                            self.update_url.clone(),
+                            self.update_sums_url.clone(),
+                            self.update_sig_url.clone(),
+                            self.update_latest.clone(),
+                        );
                     } else if self.update_url.is_empty() {
                         self.update_downloading = false;
                         self.update_message =
@@ -3693,8 +3729,12 @@ impl BrowserApp {
             if !self.update_url.is_empty() && !self.update_downloading {
                 self.update_downloading = true;
                 self.update_message = "Downloading update...".to_string();
-                self.worker
-                    .download_update_async(self.update_url.clone(), self.update_latest.clone());
+                self.worker.download_update_async(
+                    self.update_url.clone(),
+                    self.update_sums_url.clone(),
+                    self.update_sig_url.clone(),
+                    self.update_latest.clone(),
+                );
             } else {
                 self.update_message = "No downloadable update asset was found in the release.".to_string();
             }

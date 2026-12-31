@@ -11,14 +11,20 @@ bold-engine = { path = "../bold-engine" }
 bold-net = { path = "../bold-net" }
 bold-shield = { path = "../bold-shield" }
 bold-storage = { path = "../bold-storage" }
+chacha20poly1305.workspace = true
+ed25519-dalek.workspace = true
 eframe.workspace = true
 image.workspace = true
+rand.workspace = true
 raw-window-handle = "0.6.2"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 url.workspace = true
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+keyring = { version = "3", features = ["apple-native", "sync-secret-service"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "0.39.1"
