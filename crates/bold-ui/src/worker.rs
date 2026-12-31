@@ -1342,36 +1342,62 @@ impl BrowserWorker {
                     .unwrap_or(false);
                 let mut download_url = String::new();
                 if let Some(assets) = value.get("assets").and_then(|v| v.as_array()) {
-                    let mut setup_url: Option<&str> = None;
-                    let mut portable_url: Option<&str> = None;
-                    for asset in assets {
-                        let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or_default();
-                        let lower = name.to_ascii_lowercase();
-                        if !lower.ends_with(".exe") {
-                            continue;
-                        }
-                        let url = asset
-                            .get("browser_download_url")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or_default();
-                        if url.is_empty() {
-                            continue;
-                        }
-                        if lower.contains("setup") || lower.contains("install") {
-                            if setup_url.is_none() || lower == "boldsetup.exe" {
-                                setup_url = Some(url);
+                    #[cfg(target_os = "windows")]
+                    {
+                        let mut setup_url: Option<&str> = None;
+                        let mut portable_url: Option<&str> = None;
+                        for asset in assets {
+                            let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or_default();
+                            let lower = name.to_ascii_lowercase();
+                            if !lower.ends_with(".exe") {
+                                continue;
                             }
-                        } else if portable_url.is_none() || lower == "bold-browser.exe" {
-                            portable_url = Some(url);
+                            let url = asset
+                                .get("browser_download_url")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default();
+                            if url.is_empty() {
+                                continue;
+                            }
+                            if lower.contains("setup") || lower.contains("install") {
+                                if setup_url.is_none() || lower == "boldsetup.exe" {
+                                    setup_url = Some(url);
+                                }
+                            } else if portable_url.is_none() || lower == "bold-browser.exe" {
+                                portable_url = Some(url);
+                            }
+                        }
+                        let chosen = if is_installed {
+                            setup_url.or(portable_url)
+                        } else {
+                            portable_url.or(setup_url)
+                        };
+                        if let Some(url) = chosen {
+                            download_url = url.to_string();
                         }
                     }
-                    let chosen = if is_installed {
-                        setup_url.or(portable_url)
-                    } else {
-                        portable_url.or(setup_url)
-                    };
-                    if let Some(url) = chosen {
-                        download_url = url.to_string();
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        let _ = is_installed;
+                        let target_hint = if cfg!(target_os = "macos") {
+                            if cfg!(target_arch = "aarch64") {
+                                "macos-arm64"
+                            } else {
+                                "macos-x86_64"
+                            }
+                        } else {
+                            "linux-x86_64"
+                        };
+                        for asset in assets {
+                            let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or_default();
+                            let lower = name.to_ascii_lowercase();
+                            if lower.contains(target_hint) && lower.ends_with(".tar.gz") {
+                                if let Some(url) = asset.get("browser_download_url").and_then(|v| v.as_str()) {
+                                    download_url = url.to_string();
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
                 Ok::<_, String>((tag, download_url, notes))

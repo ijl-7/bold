@@ -20,10 +20,10 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, Key, Layout, Margin, Modifiers, Rect, RichText, Sense,
     Stroke, StrokeKind, ViewportCommand,
 };
+#[cfg(target_os = "windows")]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tokio::runtime::Runtime;
 use url::Url;
-use windows::Win32::Foundation::{HWND, RECT};
 
 use crate::config::{
     default_title_for, internal_page_for, resolve_omnibox_input, BgFit, BgPosition,
@@ -45,7 +45,7 @@ use crate::theme::{apply_theme, install_fonts, mix, ShapeStyle, Theme};
 use crate::ui::render_web_viewport;
 use crate::popup_menu::show_themed_popup_menu;
 use crate::webview::{
-    runtime_version, MenuEntry, ShellShortcut, WebEngine, WebEvent,
+    runtime_version, MenuEntry, PlatformRect, PlatformWindow, ShellShortcut, WebEngine, WebEvent,
 };
 use crate::wolf::paint_wolf;
 use crate::worker::{build_net_config, BrowserWorker, WorkerEvent};
@@ -59,7 +59,7 @@ pub struct BrowserApp {
     worker: BrowserWorker,
     engine: Option<WebEngine>,
     engine_version: Option<String>,
-    hwnd: HWND,
+    hwnd: PlatformWindow,
     tabs: Vec<TabState>,
     active_tab: usize,
     next_tab_id: u64,
@@ -228,16 +228,19 @@ impl BrowserApp {
 
         let download_dir = default_download_dir();
 
+        #[cfg(target_os = "windows")]
         let hwnd = cc
             .window_handle()
             .ok()
             .and_then(|handle| match handle.as_raw() {
                 RawWindowHandle::Win32(win32) => {
-                    Some(HWND(win32.hwnd.get() as *mut core::ffi::c_void))
+                    Some(windows::Win32::Foundation::HWND(win32.hwnd.get() as *mut core::ffi::c_void))
                 }
                 _ => None,
             })
             .unwrap_or_default();
+        #[cfg(not(target_os = "windows"))]
+        let hwnd = PlatformWindow::default();
 
         // WebView2 is the page engine. If it cannot start (runtime missing),
         // Bold transparently falls back to the bundled bold-engine renderer.
@@ -5212,7 +5215,7 @@ impl BrowserApp {
         };
         let ppp = self.page_ppp.max(0.5);
         let r = self.page_rect;
-        let bounds = RECT {
+        let bounds = PlatformRect {
             left: (r.min.x * ppp).round() as i32,
             top: (r.min.y * ppp).round() as i32,
             right: (r.max.x * ppp).round() as i32,
@@ -5686,8 +5689,50 @@ fn pick_image_file() -> Option<String> {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 fn pick_image_file() -> Option<String> {
+    let out = std::process::Command::new("osascript")
+        .args([
+            "-e",
+            "POSIX path of (choose file of type {\"public.image\"} with prompt \"Choose a background image\")",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if path.is_empty() { None } else { Some(path) }
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+fn pick_image_file() -> Option<String> {
+    if let Ok(out) = std::process::Command::new("zenity")
+        .args([
+            "--file-selection",
+            "--title=Choose a background image",
+            "--file-filter=Images | *.png *.jpg *.jpeg *.webp *.bmp *.gif",
+        ])
+        .output()
+    {
+        if out.status.success() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !p.is_empty() {
+                return Some(p);
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("kdialog")
+        .args(["--getopenfilename", ".", "*.png *.jpg *.jpeg *.webp *.bmp *.gif"])
+        .output()
+    {
+        if out.status.success() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !p.is_empty() {
+                return Some(p);
+            }
+        }
+    }
     None
 }
 
@@ -5754,8 +5799,39 @@ fn pick_extension_file() -> Option<String> {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 fn pick_extension_file() -> Option<String> {
+    let out = std::process::Command::new("osascript")
+        .args([
+            "-e",
+            "POSIX path of (choose file with prompt \"Choose a Chrome extension (.crx or .zip)\")",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if path.is_empty() { None } else { Some(path) }
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+fn pick_extension_file() -> Option<String> {
+    if let Ok(out) = std::process::Command::new("zenity")
+        .args([
+            "--file-selection",
+            "--title=Choose a Chrome extension (.crx or .zip)",
+            "--file-filter=Extensions | *.crx *.zip",
+        ])
+        .output()
+    {
+        if out.status.success() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !p.is_empty() {
+                return Some(p);
+            }
+        }
+    }
     None
 }
 
@@ -5896,7 +5972,7 @@ fn default_download_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("downloads"))
 }
 
-/// Reveals a downloaded file in Windows File Explorer (`explorer.exe /select`).
+/// Reveals a downloaded file in the native OS file manager.
 fn reveal_in_explorer(path: &str) {
     #[cfg(target_os = "windows")]
     {
@@ -5904,8 +5980,20 @@ fn reveal_in_explorer(path: &str) {
             .arg(format!("/select,{path}"))
             .spawn();
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = path;
+        let _ = std::process::Command::new("open")
+            .args(["-R", path])
+            .spawn();
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        let target = std::path::Path::new(path)
+            .parent()
+            .and_then(|p| p.to_str())
+            .unwrap_or(path);
+        let _ = std::process::Command::new("xdg-open")
+            .arg(target)
+            .spawn();
     }
 }

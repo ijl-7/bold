@@ -11,6 +11,9 @@ on:
 permissions:
   contents: write
 
+env:
+  RUSTFLAGS: "--cfg reqwest_unstable"
+
 jobs:
   check:
     name: Build & Test (${{ matrix.os }})
@@ -26,7 +29,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev pkg-config
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -36,7 +39,7 @@ jobs:
         run: cargo check --workspace --all-targets
 
       - name: Run tests
-        run: cargo test -p bold-ui -p bold-shield --lib
+        run: cargo test -p bold-net -p bold-ui -p bold-shield --lib
 
   release:
     name: Package Release (${{ matrix.label }})
@@ -57,7 +60,7 @@ jobs:
             bin: bold-browser
             archive: bold-macos-arm64.tar.gz
           - label: macOS Intel
-            os: macos-13
+            os: macos-latest
             target: x86_64-apple-darwin
             bin: bold-browser
             archive: bold-macos-x86_64.tar.gz
@@ -73,7 +76,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev pkg-config
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -103,13 +106,71 @@ jobs:
           choco install innosetup -y --no-progress
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DSourceExe=..\target\${{ matrix.target }}\release\bold-browser.exe" installer\bold.iss
 
-      - name: Package Unix archive (macOS / Linux)
-        if: runner.os != 'Windows'
+      - name: Package macOS Bold.app bundle
+        if: runner.os == 'macOS'
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${VERSION:-0.3.0}"
+          mkdir -p "dist/Bold.app/Contents/MacOS" "dist/Bold.app/Contents/Resources"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/Bold.app/Contents/MacOS/bold-browser"
+          chmod +x "dist/Bold.app/Contents/MacOS/bold-browser"
+          cp assets/icons/bold-logo.svg "dist/Bold.app/Contents/Resources/bold-logo.svg"
+          cat > "dist/Bold.app/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Bold</string>
+            <key>CFBundleDisplayName</key>
+            <string>Bold</string>
+            <key>CFBundleIdentifier</key>
+            <string>dev.boldbrowser.Bold</string>
+            <key>CFBundleVersion</key>
+            <string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>CFBundleExecutable</key>
+            <string>bold-browser</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+          cp README.md LICENSE dist/
+          tar -czf "${{ matrix.archive }}" -C dist Bold.app README.md LICENSE
+
+      - name: Package Linux bundle with desktop installer
+        if: runner.os == 'Linux'
         run: |
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" dist/bold
           chmod +x dist/bold
           cp README.md LICENSE assets/icons/bold-logo.svg dist/
+          cat > dist/bold.desktop <<'EOF'
+          [Desktop Entry]
+          Name=Bold
+          Comment=Private, fast browser built in Rust with Bold Shield
+          Exec=bold %u
+          Icon=bold
+          Terminal=false
+          Type=Application
+          Categories=Network;WebBrowser;
+          MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+          EOF
+          cat > dist/install.sh <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/scalable/apps"
+          install -m 755 "$DIR/bold" "$HOME/.local/bin/bold"
+          install -m 644 "$DIR/bold-logo.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/bold.svg"
+          install -m 644 "$DIR/bold.desktop" "$HOME/.local/share/applications/bold.desktop"
+          echo "Installed Bold to $HOME/.local/bin/bold — launch with 'bold' or from your application menu."
+          EOF
+          chmod +x dist/install.sh
           tar -czf "${{ matrix.archive }}" -C dist .
 
       - name: Upload Unix release asset

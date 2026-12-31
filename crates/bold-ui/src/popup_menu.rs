@@ -12,8 +12,7 @@ use crate::webview::MenuEntry;
 use windows::Win32::Foundation::HWND;
 
 #[cfg(not(target_os = "windows"))]
-#[derive(Clone, Copy, Default)]
-pub struct HWND(pub *mut core::ffi::c_void);
+use crate::webview::PlatformWindow as HWND;
 
 #[cfg(target_os = "windows")]
 fn rgb(c: eframe::egui::Color32) -> u32 {

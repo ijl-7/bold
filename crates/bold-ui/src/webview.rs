@@ -1,26 +1,31 @@
-//! WebView2 (Chromium/Edge engine) page host for Bold.
+//! Native page engine host for Bold (WebView2 on Windows, built-in Rust
+//! engine fallback on macOS and Linux).
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+#[cfg(target_os = "windows")]
+pub type PlatformWindow = windows::Win32::Foundation::HWND;
 
-use bold_shield::{ResourceType, Shield, ShieldRequest};
-use crate::phishing::{PhishingGuard, PhishingVerdict};
-use url::Url;
-use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::*;
-use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR, Interface};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, E_POINTER};
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, IStream};
-use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT};
-use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, EnumThreadWindows, GetCursorPos, GetWindowTextLengthW,
-    IsWindowVisible, PostMessageW, SetForegroundWindow, TrackPopupMenu, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TPM_TOPALIGN, WM_NULL,
-};
-use webview2_com::Error as Webview2Error;
+#[cfg(target_os = "windows")]
+pub type PlatformRect = windows::Win32::Foundation::RECT;
+
+#[cfg(not(target_os = "windows"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlatformWindow(pub usize);
+
+#[cfg(not(target_os = "windows"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlatformRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+#[derive(Clone, Debug)]
+pub enum MenuEntry {
+    Action(String),
+    Disabled(String),
+    Separator,
+}
 
 /// A keyboard shortcut intercepted inside a focused web page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +138,31 @@ pub enum WebEvent {
         page_url: String,
     },
 }
+
+#[cfg(target_os = "windows")]
+mod imp {
+    use super::*;
+    use std::collections::{HashMap, HashSet};
+    use std::path::PathBuf;
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::{Arc, Mutex};
+
+    use bold_shield::{ResourceType, Shield, ShieldRequest};
+    use crate::phishing::{PhishingGuard, PhishingVerdict};
+    use url::Url;
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use webview2_com::*;
+    use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR, Interface};
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, E_POINTER};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, IStream};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, EnumThreadWindows, GetCursorPos, GetWindowTextLengthW,
+        IsWindowVisible, PostMessageW, SetForegroundWindow, TrackPopupMenu, MF_GRAYED, MF_SEPARATOR,
+        MF_STRING, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TPM_TOPALIGN, WM_NULL,
+    };
+    use webview2_com::Error as Webview2Error;
 
 struct TabView {
     controller: ICoreWebView2Controller,
@@ -1027,9 +1057,6 @@ fn shortcut_for(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option<WebShortc
     let probe = WebShortcut { ctrl, shift, alt, vk };
     probe.action().map(|_| probe)
 }
-
-#[derive(Clone, Debug)]
-pub enum MenuEntry { Action(String), Disabled(String), Separator }
 
 pub fn show_popup_menu(parent: HWND, entries: &[MenuEntry]) -> Option<usize> {
     if entries.is_empty() || parent.0.is_null() { return None; }
@@ -2050,3 +2077,69 @@ pub fn runtime_version() -> Option<String> {
 
 #[allow(dead_code)]
 fn _hstring_marker() -> HSTRING { HSTRING::new() }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod imp {
+    use super::*;
+    use std::sync::Arc;
+    use bold_shield::Shield;
+    use crate::phishing::PhishingGuard;
+
+    pub struct WebEngine {
+        parent: PlatformWindow,
+        in_private: bool,
+    }
+
+    impl WebEngine {
+        pub fn new(
+            _parent: Option<PlatformWindow>,
+            _private: bool,
+            _shield: Arc<Shield>,
+            _phishing: Arc<PhishingGuard>,
+            _dark: bool,
+        ) -> std::result::Result<Self, String> {
+            Err("Using Bold built-in Rust page engine on this platform".to_string())
+        }
+
+        pub fn set_wake_context(&self, _ctx: eframe::egui::Context) {}
+        pub fn parent(&self) -> PlatformWindow { self.parent }
+        pub fn poll(&self) -> Vec<WebEvent> { Vec::new() }
+        pub fn in_private(&self) -> bool { self.in_private }
+        pub fn sync(&mut self, _active_tab: Option<u64>, _bounds: PlatformRect, _dark: bool) {}
+        pub fn refresh_hardening(&mut self) {}
+        pub fn add_extension_folder(&mut self, _folder: &str) {}
+        pub fn refresh_extensions(&mut self) {}
+        pub fn set_extension_enabled(&mut self, _ext_id: &str, _enabled: bool) {}
+        pub fn remove_extension(&mut self, _ext_id: &str) {}
+        pub fn navigate(&mut self, _tab_id: u64, _url: &str, _dark: bool) -> std::result::Result<(), String> {
+            Err("WebView2 unavailable on this platform".to_string())
+        }
+        pub fn focus(&self, _tab_id: u64) {}
+        pub fn release_focus(&self) {}
+        pub fn exit_fullscreen(&self, _tab_id: u64) {}
+        pub fn go_back(&self, _tab_id: u64) -> bool { false }
+        pub fn go_forward(&self, _tab_id: u64) -> bool { false }
+        pub fn reload(&self, _tab_id: u64) -> bool { false }
+        pub fn stop(&self, _tab_id: u64) -> bool { false }
+        pub fn open_devtools(&self, _tab_id: u64) -> bool { false }
+        pub fn set_zoom(&self, _tab_id: u64, _factor: f64) {}
+        pub fn zoom(&self, _tab_id: u64) -> Option<f64> { None }
+        pub fn execute_script(&self, _tab_id: u64, _script: &str) {}
+        pub fn fill_credentials(&self, _tab_id: u64, _username: &str, _password: &str) {}
+        pub fn close_tab(&mut self, _tab_id: u64) {}
+        pub fn detach_tab_for_download(&mut self, _tab_id: u64) {}
+        pub fn cancel_download(&self, _dl_id: u64) {}
+        pub fn finish_detached_download(&mut self, _tab_id: u64) {}
+        pub fn set_muted(&self, _tab_id: u64, _muted: bool) {}
+        pub fn set_language(&self, _rtl: bool) {}
+        pub fn set_sponsor_skip(&self, _enabled: bool) {}
+        pub fn shutdown(&mut self) {}
+    }
+
+    pub fn find_app_window() -> Option<PlatformWindow> { None }
+    pub fn show_popup_menu(_parent: PlatformWindow, _entries: &[MenuEntry]) -> Option<usize> { None }
+    pub fn runtime_version() -> Option<String> { None }
+}
+
+pub use imp::*;
