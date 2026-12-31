@@ -26,10 +26,11 @@ use url::Url;
 use windows::Win32::Foundation::{HWND, RECT};
 
 use crate::config::{
-    default_title_for, internal_page_for, resolve_omnibox_input, BrowserPreferences, ClosedTab, Language,
-
-    LaunchOptions, PageContent, SearchEngine, TabState, BOOKMARKS_URL, DISCORD_INVITE_URL,
-    DOWNLOADS_URL, HISTORY_URL, NEW_TAB_URL, SETTINGS_URL,
+    default_title_for, internal_page_for, resolve_omnibox_input, BgFit, BgPosition,
+    BrowserPreferences, ClosedTab, Language, LaunchOptions, NtpAlignment, NtpLogoPosition,
+    NtpSearchPosition, PageContent, SearchEngine, TabState, TabsPosition, ToolbarDensity,
+    ToolbarPosition, BOOKMARKS_URL, DISCORD_INVITE_URL, DOWNLOADS_URL, HISTORY_URL, NEW_TAB_URL,
+    SETTINGS_URL,
 };
 use crate::devtools::{render_devtools, DevToolsState};
 use crate::icons;
@@ -135,6 +136,9 @@ pub struct BrowserApp {
     /// Polite, dismissible prompt asking to set Bold as the default browser
     /// (only shown when Bold is not yet the default and user didn't choose "Don't ask again").
     show_default_browser_prompt: bool,
+    /// Cached bookmarks so UI frames never hammer SQLite 60-120x/sec.
+    cached_bookmarks: Vec<bold_storage::Bookmark>,
+    bookmarks_dirty: bool,
 }
 
 /// One item displayed in Bold's sleek bottom download tray.
@@ -196,6 +200,7 @@ impl BrowserApp {
         };
         crate::theme::set_glass(prefs.liquid_glass);
         crate::pages::set_rtl(prefs.language.rtl());
+        crate::pages::set_sponsor_skip(prefs.youtube_sponsor_skip);
         apply_theme(&cc.egui_ctx, prefs.theme, prefs.shape);
 
         let shield = Arc::new(Shield::new(ShieldConfig::default()).expect("baseline shield rules"));
@@ -330,6 +335,8 @@ impl BrowserApp {
             download_temp_tabs: HashSet::new(),
             cancelled_tray_downloads: HashSet::new(),
             show_default_browser_prompt,
+            cached_bookmarks: Vec::new(),
+            bookmarks_dirty: true,
         };
 
         // Restore session or open initial URLs.
@@ -373,6 +380,13 @@ impl BrowserApp {
         }
 
         app
+    }
+
+    fn refresh_bookmarks_cache(&mut self) {
+        if self.bookmarks_dirty {
+            self.cached_bookmarks = self.store.bookmarks().unwrap_or_default();
+            self.bookmarks_dirty = false;
+        }
     }
 
     fn alloc_tab_id(&mut self) -> u64 {
@@ -737,6 +751,7 @@ impl BrowserApp {
     fn persist_preferences(&self) {
         if let Some(engine) = &self.engine {
             engine.set_language(self.prefs.language.rtl());
+            engine.set_sponsor_skip(self.prefs.youtube_sponsor_skip);
         }
         if self.is_private {
             return;
@@ -755,6 +770,25 @@ impl BrowserApp {
         let _ = self.store.set_setting("liquid_glass", if self.prefs.liquid_glass { "1" } else { "0" });
         let _ = self.store.set_setting("fingerprint_protection", if self.prefs.fingerprint_protection { "1" } else { "0" });
         let _ = self.store.set_setting("background_image", self.prefs.background_image.as_deref().unwrap_or(""));
+        let _ = self.store.set_setting("toolbar_position", self.prefs.toolbar_position.as_str());
+        let _ = self.store.set_setting("tabs_position", self.prefs.tabs_position.as_str());
+        let _ = self.store.set_setting("toolbar_density", self.prefs.toolbar_density.as_str());
+        let _ = self.store.set_setting("ntp_search_pos", self.prefs.ntp_search_pos.as_str());
+        let _ = self.store.set_setting("ntp_align", self.prefs.ntp_align.as_str());
+        let _ = self.store.set_setting("ntp_search_width", &format!("{:.0}", self.prefs.ntp_search_width));
+        let _ = self.store.set_setting("ntp_logo_pos", self.prefs.ntp_logo_pos.as_str());
+        let _ = self.store.set_setting("bg_fit", self.prefs.bg_fit.as_str());
+        let _ = self.store.set_setting("bg_position", self.prefs.bg_position.as_str());
+        let _ = self.store.set_setting("bg_dim", &format!("{:.2}", self.prefs.bg_dim));
+        let _ = self.store.set_setting("ntp_show_theme_strip", if self.prefs.ntp_show_theme_strip { "1" } else { "0" });
+        let _ = self.store.set_setting("ntp_show_shortcuts", if self.prefs.ntp_show_shortcuts { "1" } else { "0" });
+        let _ = self.store.set_setting("ntp_show_stats", if self.prefs.ntp_show_stats { "1" } else { "0" });
+        let _ = self.store.set_setting("ntp_show_hints", if self.prefs.ntp_show_hints { "1" } else { "0" });
+        let _ = self.store.set_setting("ntp_shortcuts_above_search", if self.prefs.ntp_shortcuts_above_search { "1" } else { "0" });
+        let _ = self.store.set_setting("ntp_search_free_pos", if self.prefs.ntp_search_free_pos { "1" } else { "0" });
+        let _ = self.store.set_setting("ntp_search_x", &format!("{:.4}", self.prefs.ntp_search_x));
+        let _ = self.store.set_setting("ntp_search_y", &format!("{:.4}", self.prefs.ntp_search_y));
+        let _ = self.store.set_setting("youtube_sponsor_skip", if self.prefs.youtube_sponsor_skip { "1" } else { "0" });
         let doh_val = match &self.prefs.doh_provider {
             DohProvider::Off => "off".to_string(),
             DohProvider::Cloudflare => "cloudflare".to_string(),
@@ -1611,6 +1645,7 @@ impl BrowserApp {
                 .find(|b| b.url == url || b.url.trim_end_matches('/') == norm)
             {
                 let _ = self.store.remove_bookmark(existing.id);
+                self.bookmarks_dirty = true;
                 self.status_banner = if ar {
                     "تمت إزالة الإشارة المرجعية".to_string()
                 } else {
@@ -1621,6 +1656,7 @@ impl BrowserApp {
         }
         match self.store.add_bookmark(&title, &url, DEFAULT_FOLDER) {
             Ok(_) => {
+                self.bookmarks_dirty = true;
                 if !self.prefs.show_bookmarks_bar {
                     self.prefs.show_bookmarks_bar = true;
                     self.persist_preferences();
@@ -1667,6 +1703,7 @@ impl BrowserApp {
                     };
                     match self.store.add_bookmark(&final_title, &full_url, &folder) {
                         Ok(_) => {
+                            self.bookmarks_dirty = true;
                             if !self.prefs.show_bookmarks_bar {
                                 self.prefs.show_bookmarks_bar = true;
                                 self.persist_preferences();
@@ -1688,6 +1725,7 @@ impl BrowserApp {
                 }
                 PageAction::DeleteBookmark(id) => {
                     if self.store.remove_bookmark(id).unwrap_or(false) {
+                        self.bookmarks_dirty = true;
                         self.status_banner = if ar {
                             "تم حذف الإشارة المرجعية".to_string()
                         } else {
@@ -1698,7 +1736,10 @@ impl BrowserApp {
                 PageAction::ImportBookmarksHtml(html) => {
                     let parsed = parse_bookmarks_html(&html);
                     match self.store.import_bookmarks(&parsed) {
-                        Ok(n) => self.status_banner = format!("Imported {n} bookmarks"),
+                        Ok(n) => {
+                            self.bookmarks_dirty = true;
+                            self.status_banner = format!("Imported {n} bookmarks");
+                        }
                         Err(e) => self.status_banner = format!("Import failed: {e}"),
                     }
                 }
@@ -2350,26 +2391,50 @@ impl BrowserApp {
         let sense = if enabled { Sense::click() } else { Sense::hover() };
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), sense);
         let hovered = enabled && resp.hovered();
+        let pressed = enabled && resp.is_pointer_button_down_on();
         let hov = ui
             .ctx()
-            .animate_bool_with_time(resp.id.with("icon_hover"), hovered, 0.15);
+            .animate_bool_with_time(resp.id.with("icon_hover"), hovered, 0.16);
+        let press_t = ui
+            .ctx()
+            .animate_bool_with_time(resp.id.with("icon_press"), pressed, 0.08);
+        let lift = -1.5 * hov + 1.8 * press_t;
+        let draw_rect = rect.translate(egui::vec2(0.0, lift));
         let painter = ui.painter();
         if active {
-            painter.rect_filled(rect, shape.corner(9), theme.accent_soft());
+            painter.rect_filled(draw_rect, shape.corner(9), theme.accent_soft());
+            painter.rect_stroke(
+                draw_rect,
+                shape.corner(9),
+                Stroke::new(1.0_f32, theme.accent().gamma_multiply(0.55)),
+                StrokeKind::Inside,
+            );
         } else if hov > 0.01 {
             painter.rect_filled(
-                rect,
+                draw_rect,
                 shape.corner(9),
                 mix(Color32::TRANSPARENT, theme.hover(), hov),
             );
         }
+        let icon_col = if !enabled {
+            color.gamma_multiply(0.6)
+        } else if active {
+            theme.accent()
+        } else {
+            mix(color, theme.ink(), hov * 0.85)
+        };
         painter.text(
-            rect.center(),
+            draw_rect.center(),
             Align2::CENTER_CENTER,
             glyph,
-            icons::font(size),
-            if enabled { color } else { color.gamma_multiply(0.6) },
+            icons::font(size + 0.8 * hov - 0.6 * press_t),
+            icon_col,
         );
+        let resp = if enabled {
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            resp
+        };
         let resp = if tooltip.is_empty() {
             resp
         } else {
@@ -2437,9 +2502,251 @@ impl BrowserApp {
 
         let bar_fill = if self.is_private { theme.private_bg() } else { theme.bg() };
         let tabs_len = self.tabs.len();
+        let tabs_pos = self.prefs.tabs_position;
+        let density = self.prefs.toolbar_density;
 
-        egui::Panel::top("bold_tab_bar")
-            .exact_size(42.0)
+        if tabs_pos.is_vertical() {
+            let side_w = ui.ctx().animate_value_with_time(
+                egui::Id::unique("bold_vtab_width"),
+                216.0,
+                0.20,
+            );
+            let panel = match tabs_pos {
+                TabsPosition::Right => egui::Panel::right("bold_tab_bar_side"),
+                _ => egui::Panel::left("bold_tab_bar_side"),
+            };
+            panel
+                .exact_size(side_w.max(120.0))
+                .frame(
+                    egui::Frame::NONE
+                        .fill(bar_fill)
+                        .stroke(Stroke::new(1.0_f32, theme.border()))
+                        .inner_margin(Margin::symmetric(8, 10)),
+                )
+                .show(ui, |ui| {
+                    // Top header row: Bold brand + Search + Menu
+                    ui.horizontal(|ui| {
+                        let (brand_rect, brand_resp) =
+                            ui.allocate_exact_size(egui::vec2(72.0, 26.0), Sense::click());
+                        let brand_hov = ui.ctx().animate_bool_with_time(
+                            brand_resp.id.with("bold_home_hover"),
+                            brand_resp.hovered(),
+                            0.16,
+                        );
+                        let logo_rect = Rect::from_min_size(
+                            brand_rect.min + egui::vec2(0.0, 1.0),
+                            egui::vec2(24.0, 24.0),
+                        );
+                        paint_wolf(ui.painter(), logo_rect, true);
+                        ui.painter().text(
+                            egui::pos2(brand_rect.left() + 30.0, brand_rect.center().y),
+                            Align2::LEFT_CENTER,
+                            "Bold",
+                            egui::FontId::proportional(14.0),
+                            mix(theme.ink(), theme.accent(), brand_hov),
+                        );
+                        if brand_resp.on_hover_text("Back to start page").clicked() {
+                            go_home = true;
+                        }
+                        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            if Self::icon_button(ui, icons::MENU, 14.5, theme.secondary(), theme, shape, "Bold menu", true, false) {
+                                open_menu = true;
+                            }
+                            if Self::icon_button(
+                                ui,
+                                icons::SEARCH,
+                                13.5,
+                                if self.tab_search_open { theme.accent() } else { theme.secondary() },
+                                theme,
+                                shape,
+                                "Switch tabs (Ctrl+K)",
+                                true,
+                                self.tab_search_open,
+                            ) {
+                                toggle_search = true;
+                            }
+                        });
+                    });
+                    ui.add_space(8.0);
+                    // Vertical tab list
+                    let row_h = match density {
+                        ToolbarDensity::Compact => 28.0,
+                        ToolbarDensity::Comfortable => 33.0,
+                        ToolbarDensity::Spacious => 38.0,
+                    };
+                    let list_h = (ui.available_height() - 40.0).max(80.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("bold_tabs_vscroll")
+                        .max_height(list_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            let full_w = ui.available_width();
+                            for i in 0..tabs_len {
+                                let active = i == self.active_tab;
+                                let tab = &self.tabs[i];
+                                let (rect, tab_resp) =
+                                    ui.allocate_exact_size(egui::vec2(full_w, row_h), Sense::click());
+                                let close_rect = Rect::from_center_size(
+                                    egui::pos2(rect.right() - 14.0, rect.center().y),
+                                    egui::vec2(20.0, 20.0),
+                                );
+                                let close_resp = if tab.pinned {
+                                    None
+                                } else {
+                                    Some(ui.interact(
+                                        close_rect,
+                                        ui.scope_id().with(("bold_vtab_close", tab.id)),
+                                        Sense::click(),
+                                    ))
+                                };
+                                let close_hovered = close_resp.as_ref().map(|r| r.hovered()).unwrap_or(false);
+                                let tab_hov = ui.ctx().animate_bool_with_time(
+                                    tab_resp.id.with("vtab_hover"),
+                                    tab_resp.hovered(),
+                                    0.15,
+                                );
+                                let painter = ui.painter();
+                                let radius = shape.corner(9);
+                                let fill = if active {
+                                    theme.raised()
+                                } else {
+                                    mix(bar_fill, theme.hover(), tab_hov)
+                                };
+                                painter.rect_filled(rect, radius, fill);
+                                if active {
+                                    painter.rect_stroke(
+                                        rect,
+                                        radius,
+                                        Stroke::new(1.0_f32, theme.strong_border()),
+                                        StrokeKind::Inside,
+                                    );
+                                    let bar_x = if matches!(tabs_pos, TabsPosition::Right) {
+                                        rect.right() - 3.0
+                                    } else {
+                                        rect.left() + 1.0
+                                    };
+                                    painter.rect_filled(
+                                        Rect::from_min_size(
+                                            egui::pos2(bar_x, rect.top() + 6.0),
+                                            egui::vec2(2.5, rect.height() - 12.0),
+                                        ),
+                                        CornerRadius::same(1),
+                                        theme.accent(),
+                                    );
+                                }
+                                let tab_favicon: Option<egui::TextureId> = if tab.pinned || tab.loading {
+                                    None
+                                } else {
+                                    url_host(&tab.url)
+                                        .and_then(|h| self.favicons.get(&h))
+                                        .map(|tex| tex.id())
+                                };
+                                let mut left = rect.left() + 10.0;
+                                if let Some(tex) = tab_favicon {
+                                    let icon_r = Rect::from_center_size(
+                                        egui::pos2(left + 7.0, rect.center().y),
+                                        egui::vec2(14.0, 14.0),
+                                    );
+                                    painter.image(
+                                        tex,
+                                        icon_r,
+                                        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                        Color32::WHITE,
+                                    );
+                                } else {
+                                    let glyph = if tab.pinned {
+                                        icons::PIN
+                                    } else if tab.loading {
+                                        icons::LOADER_CIRCLE
+                                    } else if tab.url.starts_with("bold://") {
+                                        icons::HOUSE
+                                    } else {
+                                        icons::GLOBE
+                                    };
+                                    painter.text(
+                                        egui::pos2(left + 7.0, rect.center().y),
+                                        Align2::CENTER_CENTER,
+                                        glyph,
+                                        icons::font(13.0),
+                                        if active { theme.accent() } else { theme.muted() },
+                                    );
+                                }
+                                left += 20.0;
+                                let text_right = if tab.pinned { rect.right() - 6.0 } else { close_rect.left() - 4.0 };
+                                let avail_chars = (((text_right - left) / 6.7).floor().max(2.0)) as usize;
+                                let mut label: String = tab.title.chars().take(avail_chars).collect();
+                                if tab.title.chars().count() > avail_chars && avail_chars > 1 {
+                                    label.pop();
+                                    label.push('…');
+                                }
+                                painter.text(
+                                    egui::pos2(left, rect.center().y),
+                                    Align2::LEFT_CENTER,
+                                    label,
+                                    egui::FontId::proportional(12.0),
+                                    if active { theme.ink() } else { theme.secondary() },
+                                );
+                                if close_resp.is_some() {
+                                    if close_hovered {
+                                        painter.rect_filled(close_rect, shape.corner(7), theme.hover());
+                                    }
+                                    if active || tab_resp.hovered() || close_hovered {
+                                        painter.text(
+                                            close_rect.center(),
+                                            Align2::CENTER_CENTER,
+                                            icons::X,
+                                            icons::font(12.0),
+                                            if close_hovered { theme.ink() } else { theme.secondary() },
+                                        );
+                                    }
+                                }
+                                if close_resp.as_ref().map(|r| r.clicked()).unwrap_or(false) {
+                                    close_idx = Some(i);
+                                } else if tab_resp.clicked() {
+                                    switch_to = Some(i);
+                                } else if tab_resp.middle_clicked() {
+                                    close_idx = Some(i);
+                                } else if tab_resp.secondary_clicked() {
+                                    menu_idx = Some(i);
+                                }
+                            }
+                        });
+                    ui.add_space(6.0);
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(if self.prefs.language.rtl() {
+                                    crate::arabic::shape("+ تبويب جديد")
+                                } else {
+                                    "+ New Tab".to_string()
+                                })
+                                .size(12.0)
+                                .color(theme.secondary()),
+                            )
+                            .fill(theme.card())
+                            .stroke(Stroke::new(1.0_f32, theme.border()))
+                            .corner_radius(shape.corner(9))
+                            .min_size(egui::vec2(ui.available_width(), 30.0)),
+                        )
+                        .clicked()
+                    {
+                        new_tab = true;
+                    }
+                });
+        } else {
+            let h_panel = match tabs_pos {
+                TabsPosition::Bottom => egui::Panel::bottom("bold_tab_bar"),
+                _ => egui::Panel::top("bold_tab_bar"),
+            };
+            let tab_h = ui.ctx().animate_value_with_time(
+                egui::Id::unique("bold_htab_height"),
+                density.tab_bar_height(),
+                0.18,
+            );
+            h_panel
+            .exact_size(tab_h)
             .frame(
                 egui::Frame::NONE
                     .fill(bar_fill)
@@ -2545,17 +2852,26 @@ impl BrowserApp {
                                         mix(bar_fill, theme.hover(), tab_hov)
                                     };
                                     painter.rect_filled(rect, radius, fill);
-                                    if active {
+                                    let active_anim = ui.ctx().animate_bool_with_time(
+                                        tab_resp.id.with("tab_active_bar"),
+                                        active,
+                                        0.22,
+                                    );
+                                    if active_anim > 0.01 {
                                         painter.rect_stroke(
                                             rect,
                                             radius,
-                                            Stroke::new(1.0_f32, theme.strong_border()),
+                                            Stroke::new(
+                                                1.0_f32,
+                                                mix(Color32::TRANSPARENT, theme.strong_border(), active_anim),
+                                            ),
                                             StrokeKind::Inside,
                                         );
-                                        // Accent underline.
-                                        let line = Rect::from_min_size(
-                                            egui::pos2(rect.left() + 12.0, rect.bottom() - 2.5),
-                                            egui::vec2(rect.width() - 24.0, 2.0),
+                                        // Smoothly expanding accent underline from center.
+                                        let bar_w = (rect.width() - 24.0).max(8.0) * active_anim;
+                                        let line = Rect::from_center_size(
+                                            egui::pos2(rect.center().x, rect.bottom() - 1.5),
+                                            egui::vec2(bar_w, 2.2),
                                         );
                                         painter.rect_filled(line, CornerRadius::same(1), theme.accent());
                                     }
@@ -2716,6 +3032,7 @@ impl BrowserApp {
                     });
                 });
             });
+        }
 
         if let Some(i) = switch_to {
             self.select_tab(i);
@@ -2750,10 +3067,10 @@ impl BrowserApp {
     fn render_toolbar(&mut self, ui: &mut egui::Ui) {
         let theme = self.prefs.theme;
         let shape = self.prefs.shape;
+        self.refresh_bookmarks_cache();
         let Some(tab) = self.tabs.get(self.active_tab) else {
             return;
         };
-        let bookmarks = self.store.bookmarks().unwrap_or_default();
         let current_url = tab.url.clone();
         let current_host = tab.host();
         let is_https = tab.is_https();
@@ -2761,7 +3078,8 @@ impl BrowserApp {
         let blocked_here = tab.blocked_on_page;
         let current_norm = current_url.trim_end_matches('/');
         let is_bookmarked = !is_internal
-            && bookmarks
+            && self
+                .cached_bookmarks
                 .iter()
                 .any(|b| b.url == current_url || b.url.trim_end_matches('/') == current_norm);
         let can_back = tab.can_back || !tab.back_stack.is_empty();
@@ -2776,13 +3094,27 @@ impl BrowserApp {
         let mut bookmark_clicked = false;
 
 
-        egui::Panel::top("bold_toolbar")
-            .exact_size(48.0)
+        let toolbar_panel = match self.prefs.toolbar_position {
+            ToolbarPosition::Bottom => egui::Panel::bottom("bold_toolbar"),
+            ToolbarPosition::Top => egui::Panel::top("bold_toolbar"),
+        };
+        let tb_pad_y = match self.prefs.toolbar_density {
+            ToolbarDensity::Compact => 5,
+            ToolbarDensity::Comfortable => 8,
+            ToolbarDensity::Spacious => 11,
+        };
+        let tb_h = ui.ctx().animate_value_with_time(
+            egui::Id::unique("bold_toolbar_height"),
+            self.prefs.toolbar_density.toolbar_height(),
+            0.18,
+        );
+        toolbar_panel
+            .exact_size(tb_h)
             .frame(
                 egui::Frame::NONE
                     .fill(theme.card())
                     .stroke(Stroke::new(1.0_f32, theme.border()))
-                    .inner_margin(Margin::symmetric(10, 8)),
+                    .inner_margin(Margin::symmetric(10, tb_pad_y)),
             )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
@@ -2824,11 +3156,16 @@ impl BrowserApp {
                     };
                     let mut submitted = false;
                     let mut star_clicked = false;
+                    let omni_focus_t = ui.ctx().animate_bool_with_time(
+                        egui::Id::unique("bold_omni_focus_anim"),
+                        focused,
+                        0.18,
+                    );
                     egui::Frame::NONE
                         .fill(theme.bg())
                         .stroke(Stroke::new(
-                            1.0_f32,
-                            if focused { theme.accent() } else { theme.border() },
+                            1.0_f32 + 0.7 * omni_focus_t,
+                            mix(theme.border(), theme.accent(), omni_focus_t),
                         ))
                         .corner_radius(shape.corner(14))
                         .inner_margin(Margin::symmetric(10, 4))
@@ -3030,17 +3367,22 @@ impl BrowserApp {
         if !self.prefs.show_bookmarks_bar {
             return;
         }
-        let bookmarks = self.store.bookmarks().unwrap_or_default();
-        if bookmarks.is_empty() {
+        self.refresh_bookmarks_cache();
+        if self.cached_bookmarks.is_empty() {
             return;
         }
+        let bookmarks = &self.cached_bookmarks;
         let theme = self.prefs.theme;
         let shape = self.prefs.shape;
         let ar = self.prefs.language.rtl();
         let mut nav: Option<String> = None;
         let mut open_new_tab: Option<String> = None;
         let mut delete_id: Option<i64> = None;
-        egui::Panel::top("bold_bookmarks_bar")
+        let bm_panel = match self.prefs.toolbar_position {
+            ToolbarPosition::Bottom => egui::Panel::bottom("bold_bookmarks_bar"),
+            ToolbarPosition::Top => egui::Panel::top("bold_bookmarks_bar"),
+        };
+        bm_panel
             .exact_size(32.0)
             .frame(
                 egui::Frame::NONE
@@ -3148,6 +3490,7 @@ impl BrowserApp {
             });
         if let Some(id) = delete_id {
             if self.store.remove_bookmark(id).unwrap_or(false) {
+                self.bookmarks_dirty = true;
                 self.status_banner = if ar {
                     "تم حذف الإشارة المرجعية".to_string()
                 } else {
@@ -4124,7 +4467,11 @@ impl BrowserApp {
         }
         let selected = self.suggest_selected;
         let mut picked: Option<String> = None;
-        let panel_resp = egui::Panel::top("bold_omni_suggest")
+        let suggest_panel = match self.prefs.toolbar_position {
+            ToolbarPosition::Bottom => egui::Panel::bottom("bold_omni_suggest"),
+            ToolbarPosition::Top => egui::Panel::top("bold_omni_suggest"),
+        };
+        let panel_resp = suggest_panel
             .frame(
                 egui::Frame::NONE
                     .fill(theme.card())
@@ -4228,9 +4575,15 @@ impl BrowserApp {
     }
 
     fn render_shields_panel(&mut self, ui: &mut egui::Ui) {
-        if !self.shields_open {
+        let raw_t = ui.ctx().animate_bool_with_time(
+            egui::Id::unique("bold_shields_slide"),
+            self.shields_open,
+            0.22,
+        );
+        if raw_t <= 0.01 {
             return;
         }
+        let slide_t = 1.0 - (1.0 - raw_t).powi(3);
         let theme = self.prefs.theme;
         let shape = self.prefs.shape;
         let Some(tab) = self.tabs.get(self.active_tab) else {
@@ -4252,7 +4605,7 @@ impl BrowserApp {
         let mut pick_internal: Option<&'static str> = None;
 
         egui::Panel::right("bold_shields_panel")
-            .exact_size(328.0)
+            .exact_size((328.0 * slide_t).max(12.0))
             .frame(
                 egui::Frame::NONE
                     .fill(theme.bg())
@@ -4260,6 +4613,7 @@ impl BrowserApp {
                     .inner_margin(Margin::same(16)),
             )
             .show(ui, |ui| {
+                ui.set_opacity(slide_t.clamp(0.0, 1.0));
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), Sense::hover());
                     paint_wolf(ui.painter(), r, true);
@@ -4389,9 +4743,15 @@ impl BrowserApp {
     }
 
     fn render_tab_search_panel(&mut self, ui: &mut egui::Ui) {
-        if !self.tab_search_open {
+        let raw_t = ui.ctx().animate_bool_with_time(
+            egui::Id::unique("bold_tab_search_slide"),
+            self.tab_search_open,
+            0.22,
+        );
+        if raw_t <= 0.01 {
             return;
         }
+        let slide_t = 1.0 - (1.0 - raw_t).powi(3);
         let theme = self.prefs.theme;
         let shape = self.prefs.shape;
         let mut pick: Option<usize> = None;
@@ -4411,7 +4771,7 @@ impl BrowserApp {
             .collect();
 
         egui::Panel::left("bold_tab_search_panel")
-            .exact_size(312.0)
+            .exact_size((312.0 * slide_t).max(12.0))
             .frame(
                 egui::Frame::NONE
                     .fill(theme.bg())
@@ -4419,6 +4779,7 @@ impl BrowserApp {
                     .inner_margin(Margin::same(14)),
             )
             .show(ui, |ui| {
+                ui.set_opacity(slide_t.clamp(0.0, 1.0));
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Switch tabs").strong().size(15.0).color(theme.ink()));
                     ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4549,9 +4910,15 @@ impl BrowserApp {
     /// Edge popup: shows live progress, virus-scan status, and one-click
     /// "Show in folder" / "Open" actions without leaving the current page.
     fn render_downloads_tray(&mut self, ui: &mut egui::Ui) {
-        if self.tray_downloads.is_empty() {
+        let raw_t = ui.ctx().animate_bool_with_time(
+            egui::Id::unique("bold_downloads_tray_slide"),
+            !self.tray_downloads.is_empty(),
+            0.22,
+        );
+        if raw_t <= 0.01 || self.tray_downloads.is_empty() {
             return;
         }
+        let slide_t = 1.0 - (1.0 - raw_t).powi(3);
         let t = self.prefs.theme;
         let shape = self.prefs.shape;
         let ar = self.prefs.language.rtl();
@@ -4560,7 +4927,7 @@ impl BrowserApp {
         let mut open_downloads_page = false;
 
         egui::Panel::bottom("bold_downloads_tray")
-            .exact_size(68.0)
+            .exact_size((68.0 * slide_t).max(16.0))
             .frame(
                 egui::Frame::NONE
                     .fill(t.card())
@@ -4568,6 +4935,7 @@ impl BrowserApp {
                     .inner_margin(Margin::symmetric(12, 8)),
             )
             .show(ui, |ui| {
+                ui.set_opacity(slide_t.clamp(0.0, 1.0));
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     for item in self.tray_downloads.iter().rev().take(4) {
@@ -4897,8 +5265,14 @@ impl eframe::App for BrowserApp {
             self.persist_preferences();
             ctx.request_repaint();
         }
-        // Paint the ambient Liquid Glass backdrop behind the translucent chrome.
-        if self.prefs.liquid_glass && crate::theme::glass_enabled() {
+        // Paint the ambient Liquid Glass backdrop only when an internal page is
+        // visible (live web pages cover the viewport with WebView2 anyway).
+        let is_web_page = self
+            .tabs
+            .get(self.active_tab)
+            .map(|t| matches!(t.content, PageContent::WebExternal))
+            .unwrap_or(false);
+        if self.prefs.liquid_glass && crate::theme::glass_enabled() && !is_web_page {
             crate::theme::paint_glass_backdrop(ui, self.prefs.theme);
         }
 
@@ -5020,28 +5394,64 @@ impl eframe::App for BrowserApp {
         let theme = self.prefs.theme;
         let shape = self.prefs.shape;
         let mut actions: Vec<PageAction> = Vec::new();
-        let bookmarks = self.store.bookmarks().unwrap_or_default();
-        let folders = self.store.bookmark_folders().unwrap_or_default();
-        let history = self
-            .store
-            .search_history(&self.pages_state.history_query, 150)
-            .unwrap_or_default();
-        let downloads = self.store.downloads(100).unwrap_or_default();
+        self.refresh_bookmarks_cache();
+        let active_is_bookmarks = self
+            .tabs
+            .get(self.active_tab)
+            .map(|t| matches!(t.content, PageContent::Bookmarks))
+            .unwrap_or(false);
+        let active_is_history = self
+            .tabs
+            .get(self.active_tab)
+            .map(|t| matches!(t.content, PageContent::History))
+            .unwrap_or(false);
+        let active_is_downloads = self
+            .tabs
+            .get(self.active_tab)
+            .map(|t| matches!(t.content, PageContent::Downloads))
+            .unwrap_or(false);
+        let active_is_settings = self
+            .tabs
+            .get(self.active_tab)
+            .map(|t| matches!(t.content, PageContent::Settings))
+            .unwrap_or(false);
+
+        let folders = if active_is_bookmarks {
+            self.store.bookmark_folders().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let history = if active_is_history {
+            self.store
+                .search_history(&self.pages_state.history_query, 150)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let downloads = if active_is_downloads {
+            self.store.downloads(100).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let mut clicked_link = None;
         let mut page_rect = self.page_rect;
         let mut page_ppp = self.page_ppp;
 
-        // Mirror host update state into the Settings page scratch state.
-        self.pages_state.update_message = self.update_message.clone();
-        self.pages_state.update_latest = self.update_latest.clone();
-        self.pages_state.update_notes = self.update_notes.clone();
-        self.pages_state.checking_update = self.update_checking;
-        self.pages_state.update_downloading = self.update_downloading;
-        self.pages_state.update_install_ready = self.update_install_ready;
-        self.pages_state.saved_credentials = self.password_vault.entries.clone();
-        let mut never_list: Vec<String> = self.password_vault.never_hosts.iter().cloned().collect();
-        never_list.sort();
-        self.pages_state.never_save_hosts = never_list;
+        // Only mirror Settings scratch state when the Settings page is active.
+        if active_is_settings {
+            self.pages_state.update_message = self.update_message.clone();
+            self.pages_state.update_latest = self.update_latest.clone();
+            self.pages_state.update_notes = self.update_notes.clone();
+            self.pages_state.checking_update = self.update_checking;
+            self.pages_state.update_downloading = self.update_downloading;
+            self.pages_state.update_install_ready = self.update_install_ready;
+            self.pages_state.saved_credentials = self.password_vault.entries.clone();
+            let mut never_list: Vec<String> = self.password_vault.never_hosts.iter().cloned().collect();
+            never_list.sort();
+            self.pages_state.never_save_hosts = never_list;
+        }
+
+        let bookmarks = &self.cached_bookmarks;
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme.page()))
@@ -5387,6 +5797,71 @@ fn load_preferences(store: &Store) -> BrowserPreferences {
         }
         if let Some(v) = map.get("background_image") {
             if v.is_empty() { prefs.background_image = None; } else { prefs.background_image = Some(v.clone()); }
+        }
+        if let Some(v) = map.get("toolbar_position") {
+            prefs.toolbar_position = ToolbarPosition::parse(v);
+        }
+        if let Some(v) = map.get("tabs_position") {
+            prefs.tabs_position = TabsPosition::parse(v);
+        }
+        if let Some(v) = map.get("toolbar_density") {
+            prefs.toolbar_density = ToolbarDensity::parse(v);
+        }
+        if let Some(v) = map.get("ntp_search_pos") {
+            prefs.ntp_search_pos = NtpSearchPosition::parse(v);
+        }
+        if let Some(v) = map.get("ntp_align") {
+            prefs.ntp_align = NtpAlignment::parse(v);
+        }
+        if let Some(v) = map.get("ntp_search_width") {
+            if let Ok(w) = v.parse::<f32>() {
+                prefs.ntp_search_width = w.clamp(380.0, 760.0);
+            }
+        }
+        if let Some(v) = map.get("ntp_logo_pos") {
+            prefs.ntp_logo_pos = NtpLogoPosition::parse(v);
+        }
+        if let Some(v) = map.get("bg_fit") {
+            prefs.bg_fit = BgFit::parse(v);
+        }
+        if let Some(v) = map.get("bg_position") {
+            prefs.bg_position = BgPosition::parse(v);
+        }
+        if let Some(v) = map.get("bg_dim") {
+            if let Ok(d) = v.parse::<f32>() {
+                prefs.bg_dim = d.clamp(0.0, 0.85);
+            }
+        }
+        if let Some(v) = map.get("ntp_show_theme_strip") {
+            prefs.ntp_show_theme_strip = v != "0";
+        }
+        if let Some(v) = map.get("ntp_show_shortcuts") {
+            prefs.ntp_show_shortcuts = v != "0";
+        }
+        if let Some(v) = map.get("ntp_show_stats") {
+            prefs.ntp_show_stats = v != "0";
+        }
+        if let Some(v) = map.get("ntp_show_hints") {
+            prefs.ntp_show_hints = v != "0";
+        }
+        if let Some(v) = map.get("ntp_shortcuts_above_search") {
+            prefs.ntp_shortcuts_above_search = v == "1";
+        }
+        if let Some(v) = map.get("ntp_search_free_pos") {
+            prefs.ntp_search_free_pos = v == "1";
+        }
+        if let Some(v) = map.get("ntp_search_x") {
+            if let Ok(x) = v.parse::<f32>() {
+                prefs.ntp_search_x = x.clamp(0.06, 0.94);
+            }
+        }
+        if let Some(v) = map.get("ntp_search_y") {
+            if let Ok(y) = v.parse::<f32>() {
+                prefs.ntp_search_y = y.clamp(0.08, 0.90);
+            }
+        }
+        if let Some(v) = map.get("youtube_sponsor_skip") {
+            prefs.youtube_sponsor_skip = v != "0";
         }
         if let Some(v) = map.get("update_repo") {
             let trimmed = v.trim();

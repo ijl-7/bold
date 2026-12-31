@@ -14,9 +14,10 @@ use eframe::egui::{
 };
 
 use crate::config::{
-    format_bytes, format_duration_ms, BrowserPreferences, SearchEngine, Language, BOOKMARKS_URL,
-    DISCORD_INVITE_URL, DOWNLOADS_URL, HISTORY_URL, NEW_TAB_URL, SETTINGS_URL, GOOGLE_URL,
-    DUCKDUCKGO_URL, YOUTUBE_URL, GITHUB_URL, REDDIT_URL, AMAZON_URL,
+    format_bytes, format_duration_ms, BgFit, BgPosition, BrowserPreferences, Language,
+    NtpAlignment, NtpLogoPosition, NtpSearchPosition, SearchEngine, TabsPosition, ToolbarDensity,
+    ToolbarPosition, AMAZON_URL, BOOKMARKS_URL, DISCORD_INVITE_URL, DOWNLOADS_URL, DUCKDUCKGO_URL,
+    GITHUB_URL, GOOGLE_URL, HISTORY_URL, NEW_TAB_URL, REDDIT_URL, SETTINGS_URL, YOUTUBE_URL,
 };
 use crate::icons;
 use crate::passwords::SavedCredential;
@@ -111,6 +112,9 @@ pub struct InternalPagesState {
     pub ntp_suggestions: Vec<String>,
     pub ntp_suggest_selected: Option<usize>,
     pub ntp_suggest_open: bool,
+    pub ntp_customizer_open: bool,
+    pub ntp_dragging_search: bool,
+    pub ntp_drag_grab_offset: egui::Vec2,
     pub settings_search: String,
     pub settings_suggest_open: bool,
     pub ext_input: String,
@@ -155,6 +159,17 @@ pub struct InternalPagesState {
 
 /// Global RTL flag, kept in sync with the active UI language by `BrowserApp`.
 static RTL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Global YouTube SponsorBlock auto-skip flag, synced from Settings.
+static SPONSOR_SKIP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_sponsor_skip(on: bool) {
+    SPONSOR_SKIP.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn sponsor_skip_enabled() -> bool {
+    SPONSOR_SKIP.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Activates or deactivates right-to-left layout for Arabic.
 pub fn set_rtl(on: bool) {
@@ -226,6 +241,9 @@ fn tr(en: &'static str) -> String {
         "Bold Shield & Filter Lists" => "درع Bold وقوائم التصفية",
         "Bold Shield enabled globally" => "تفعيل درع Bold عالمياً",
         "Block ads & trackers (EasyList + EasyPrivacy)" => "حجب الإعلانات والمتعقبات (EasyList + EasyPrivacy)",
+        "Skip YouTube creator sponsor segments automatically (SponsorBlock)" => {
+            "تخطي إعلانات اليوتيوبرز الممولة تلقائياً (SponsorBlock)"
+        }
         "Strip tracking URL parameters (utm_*, fbclid, gclid)" => "إزالة معاملات التتبع من الروابط (utm_* وfbclid وgclid)",
         "Block third-party cookies" => "حجب ملفات تعريف الارتباط من الأطراف الثالثة",
         "Partition cross-site storage" => "عزل تخزين المواقع المتقاطعة",
@@ -290,6 +308,63 @@ fn tr(en: &'static str) -> String {
         "Allow again" => "السماح مجدداً",
         "Default browser" => "المتصفح الافتراضي",
         "Set Bold as default browser" => "تعيين Bold كمتصفح افتراضي",
+        "Customize" => "تخصيص",
+        "Customize Interface" => "تخصيص الواجهة",
+        "Presets" => "قوالب جاهزة",
+        "Classic" => "كلاسيكي",
+        "Minimal" => "بسيط",
+        "Vertical Pro" => "جانبي احترافي",
+        "Bottom Dock" => "شريط سفلي",
+        "Split Image" => "صورة جانبية",
+        "Browser Layout" => "تخطيط المتصفح",
+        "Address & search bar" => "مكان شريط البحث والعنوان",
+        "Tabs position" => "مكان التبويبات",
+        "Bar density" => "حجم الأشرطة",
+        "Top" => "أعلى",
+        "Bottom" => "أسفل",
+        "Left" => "يسار",
+        "Right" => "يمين",
+        "Center" => "وسط",
+        "Compact" => "مضغوط",
+        "Comfortable" => "مريح",
+        "Spacious" => "واسع",
+        "New Tab Search" => "بحث الصفحة الرئيسية",
+        "Search position" => "مكان خانة البحث",
+        "Alignment" => "المحاذاة",
+        "Search width" => "عرض خانة البحث",
+        "Logo position" => "مكان الشعار",
+        "Above search" => "فوق البحث",
+        "Top left" => "أعلى اليسار",
+        "Top right" => "أعلى اليمين",
+        "Hidden" => "مخفي",
+        "Image & Background" => "الصورة والخلفية",
+        "Image style" => "شكل ومكان الصورة",
+        "Image anchor" => "موضع الصورة",
+        "Background dim" => "تعتيم الخلفية",
+        "Full cover" => "ملء الشاشة",
+        "Contain" => "احتواء كامل",
+        "Left card" => "بطاقة يسار",
+        "Right card" => "بطاقة يمين",
+        "Top banner" => "بانر علوي",
+        "Choose image..." => "اختيار صورة...",
+        "Widgets & Order" => "العناصر والترتيب",
+        "Quick theme bar" => "شريط الثيمات السريع",
+        "Bold Shield stats" => "إحصائيات درع Bold",
+        "Keyboard hints" => "تلميحات الاختصارات",
+        "Shortcuts above search" => "الاختصارات فوق البحث",
+        "Reset layout" => "إعادة تعيين التخطيط",
+        "Move the search bar, tabs, logo, and background image to build your own layout." => {
+            "حرّك شريط البحث والتبويبات والشعار ومكان الصورة وصمّم الواجهة بطريقتك."
+        }
+        "Pick a background image to see card/banner placement." => {
+            "اختر صورة خلفية لعرضها كبطاقة جانبية أو بانر علوي."
+        }
+        "Drag to move search bar anywhere" => "اسحب لتحريك خانة البحث لأي مكان",
+        "Free position active (dragged)" => "تم وضع البحث بالسحب الحر",
+        "Reset search position" => "إعادة مكان البحث",
+        "Tip: Grab the grip handle on the search bar to drag & drop it anywhere!" => {
+            "تلميح: اسحب أيقونة النقاط بجانب خانة البحث لتحريكها ووضعها في أي مكان!"
+        }
         _ => return en.to_string(),
     };
     crate::arabic::shape(ar)
@@ -383,10 +458,14 @@ fn soft_glow(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Co
 }
 
 /// Paints Bold's built-in New Tab backdrop strictly from the active theme's
-/// palette (unslop: zero unrelated multi-hue blobs — one tinted neutral surface
-/// from the chosen theme, a quiet tonal vertical shift, subtle precision dot
-/// grid, and one restrained accent light anchored behind the emblem).
-fn paint_default_ntp_art(painter: &egui::Painter, rect: Rect, theme: Theme) {
+/// palette with a subtle pointer-reactive accent glow (zero idle repaints /
+/// 0% CPU & GPU when idle).
+fn paint_default_ntp_art(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    rect: Rect,
+    theme: Theme,
+) {
     if rect.width() < 4.0 || rect.height() < 4.0 {
         return;
     }
@@ -405,33 +484,73 @@ fn paint_default_ntp_art(painter: &egui::Painter, rect: Rect, theme: Theme) {
     base_mesh.add_triangle(0, 2, 3);
     painter.add(egui::Shape::mesh(base_mesh));
 
-    // One restrained theme-accent light anchored softly behind the upper emblem.
+    // Gentle pointer-reactive parallax glow (only updates on real mouse motion,
+    // so CPU & GPU drop to 0% when idle).
+    let (px, py) = ctx
+        .input(|i| i.pointer.hover_pos())
+        .map(|pos| {
+            let nx = ((pos.x - rect.center().x) / (w * 0.5).max(1.0)).clamp(-1.0, 1.0);
+            let ny = ((pos.y - rect.center().y) / (h * 0.5).max(1.0)).clamp(-1.0, 1.0);
+            (nx * w * 0.045, ny * h * 0.025)
+        })
+        .unwrap_or((0.0, 0.0));
     let accent_alpha = if p.dark { 28 } else { 24 };
     soft_glow(
         painter,
-        egui::pos2(rect.center().x, rect.top() + h * 0.14),
-        reach * 0.42,
+        egui::pos2(rect.center().x + px, rect.top() + h * 0.15 + py),
+        reach * 0.43,
         Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), accent_alpha),
     );
+    let sub_alpha = if p.dark { 15 } else { 13 };
+    soft_glow(
+        painter,
+        egui::pos2(rect.center().x - px * 1.2, rect.bottom() - h * 0.14 - py),
+        reach * 0.32,
+        Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), sub_alpha),
+    );
+}
 
-    // Quiet precision dot grid (28px step) tinted to the active theme's hairline.
-    let dot_alpha = if p.dark { 18 } else { 22 };
-    let dot_color = Color32::from_rgba_unmultiplied(p.ink.r(), p.ink.g(), p.ink.b(), dot_alpha);
-    let step = 28.0_f32;
-    let max_y = (rect.top() + h * 0.55).min(rect.bottom());
-    let mut y = rect.top() + 14.0;
-    while y < max_y {
-        let mut x = rect.left() + 14.0;
-        while x < rect.right() {
-            painter.circle_filled(egui::pos2(x, y), 0.9, dot_color);
-            x += step;
-        }
-        y += step;
+/// Computes UV crop for cover-fitting a texture inside `rect` anchored at `(fx, fy)`.
+fn cover_uv(rect: Rect, tex_size: egui::Vec2, pos: BgPosition) -> Rect {
+    let rect_aspect = rect.width() / rect.height().max(1.0);
+    let tex_aspect = tex_size.x / tex_size.y.max(1.0);
+    let (fx, fy) = pos.focal();
+    if tex_aspect > rect_aspect {
+        let crop = (rect_aspect / tex_aspect).clamp(0.05, 1.0);
+        let u0 = (1.0 - crop) * fx;
+        Rect::from_min_max(egui::pos2(u0, 0.0), egui::pos2(u0 + crop, 1.0))
+    } else {
+        let crop = (tex_aspect / rect_aspect).clamp(0.05, 1.0);
+        let v0 = (1.0 - crop) * fy;
+        Rect::from_min_max(egui::pos2(0.0, v0), egui::pos2(1.0, v0 + crop))
     }
 }
 
+/// Paints a framed image card (used for `CardLeft`, `CardRight`, and `TopBanner`).
+fn paint_image_card(
+    painter: &egui::Painter,
+    rect: Rect,
+    tex: &egui::TextureHandle,
+    pos: BgPosition,
+    shape: ShapeStyle,
+    theme: Theme,
+) {
+    let ts = tex.resolution_vec2();
+    if ts.x <= 0.0 || ts.y <= 0.0 || rect.width() <= 4.0 || rect.height() <= 4.0 {
+        return;
+    }
+    let uv = cover_uv(rect, ts, pos);
+    painter.image(tex.id(), rect, uv, Color32::WHITE);
+    painter.rect_stroke(
+        rect,
+        shape.corner(14),
+        Stroke::new(1.0_f32, theme.strong_border()),
+        StrokeKind::Inside,
+    );
+}
+
 /// Paints the New Tab background: theme-adaptive architectural surface by
-/// default, or the user's chosen image (cover-fitted with a readable scrim).
+/// default, or the user's chosen image with configurable fit, anchor, and dim.
 fn paint_new_tab_backdrop(ui: &egui::Ui, state: &mut InternalPagesState, prefs: &BrowserPreferences) {
     let rect = ui.max_rect();
     let key = prefs
@@ -448,37 +567,53 @@ fn paint_new_tab_backdrop(ui: &egui::Ui, state: &mut InternalPagesState, prefs: 
     }
     let painter = ui.painter().clone();
     let dark = prefs.theme.is_dark();
-    paint_default_ntp_art(&painter, rect, prefs.theme);
-    if let Some(tex) = &state.background_texture {
-        let ts = tex.resolution_vec2();
-        if ts.x > 0.0 && ts.y > 0.0 && rect.width() > 0.0 && rect.height() > 0.0 {
-            let rect_aspect = rect.width() / rect.height();
-            let tex_aspect = ts.x / ts.y;
-            let (min, max) = if tex_aspect > rect_aspect {
-                let crop = rect_aspect / tex_aspect;
-                (
-                    egui::pos2((1.0 - crop) * 0.5, 0.0),
-                    egui::pos2((1.0 + crop) * 0.5, 1.0),
-                )
-            } else {
-                let crop = tex_aspect / rect_aspect;
-                (
-                    egui::pos2(0.0, (1.0 - crop) * 0.5),
-                    egui::pos2(1.0, (1.0 + crop) * 0.5),
-                )
-            };
-            painter.image(
-                tex.id(),
-                rect,
-                Rect::from_min_max(min, max),
-                Color32::WHITE,
-            );
+    paint_default_ntp_art(ui.ctx(), &painter, rect, prefs.theme);
+    let Some(tex) = &state.background_texture else {
+        return;
+    };
+    let ts = tex.resolution_vec2();
+    if ts.x <= 0.0 || ts.y <= 0.0 || rect.width() <= 4.0 || rect.height() <= 4.0 {
+        return;
+    }
+    match prefs.bg_fit {
+        BgFit::Cover => {
+            let uv = cover_uv(rect, ts, prefs.bg_position);
+            painter.image(tex.id(), rect, uv, Color32::WHITE);
+            let alpha = (prefs.bg_dim.clamp(0.0, 0.85) * 255.0).round() as u8;
             let scrim = if dark {
-                Color32::from_rgba_unmultiplied(4, 6, 12, 96)
+                Color32::from_rgba_unmultiplied(4, 6, 12, alpha)
             } else {
-                Color32::from_rgba_unmultiplied(250, 249, 246, 130)
+                Color32::from_rgba_unmultiplied(250, 249, 246, alpha)
             };
             painter.rect_filled(rect, CornerRadius::ZERO, scrim);
+        }
+        BgFit::Contain => {
+            let scale = (rect.width() / ts.x).min(rect.height() / ts.y);
+            let draw_w = ts.x * scale;
+            let draw_h = ts.y * scale;
+            let (fx, fy) = prefs.bg_position.focal();
+            let x = rect.left() + (rect.width() - draw_w) * fx;
+            let y = rect.top() + (rect.height() - draw_h) * fy;
+            let dst = Rect::from_min_size(egui::pos2(x, y), egui::vec2(draw_w, draw_h));
+            painter.image(
+                tex.id(),
+                dst,
+                Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            let alpha = (prefs.bg_dim.clamp(0.0, 0.85) * 180.0).round() as u8;
+            if alpha > 0 {
+                let scrim = if dark {
+                    Color32::from_rgba_unmultiplied(4, 6, 12, alpha)
+                } else {
+                    Color32::from_rgba_unmultiplied(250, 249, 246, alpha)
+                };
+                painter.rect_filled(rect, CornerRadius::ZERO, scrim);
+            }
+        }
+        BgFit::CardLeft | BgFit::CardRight | BgFit::TopBanner => {
+            // Framed card modes are rendered inside the New Tab layout so they
+            // sit cleanly beside or above the search & shortcuts without overlap.
         }
     }
 }
@@ -575,8 +710,80 @@ fn shortcut_glyph_for(url: &str) -> &'static str {
 // New Tab
 // ---------------------------------------------------------------------------
 
-/// Renders the New Tab surface: an emblem, a single search field, shortcuts,
-/// live Shield counters and a quiet footer.
+/// Paints a framed image card (or an interactive themed placeholder if no
+/// custom image has been picked yet) for `CardLeft`, `CardRight`, `TopBanner`.
+fn render_image_slot_card(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    tex: Option<&egui::TextureHandle>,
+    pos: BgPosition,
+    shape: ShapeStyle,
+    t: Theme,
+    actions: &mut Vec<PageAction>,
+) {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if let Some(tex) = tex {
+        paint_image_card(ui.painter(), rect, tex, pos, shape, t);
+        if resp.hovered() {
+            ui.painter().rect_filled(
+                rect,
+                shape.corner(14),
+                Color32::from_rgba_unmultiplied(0, 0, 0, 48),
+            );
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                tr("Choose image..."),
+                FontId::proportional(13.0),
+                Color32::WHITE,
+            );
+        }
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            actions.push(PageAction::OpenBackgroundImagePicker);
+        }
+    } else {
+        let hov = ui.ctx().animate_bool_with_time(
+            resp.id.with("img_slot_hov"),
+            resp.hovered(),
+            0.16,
+        );
+        let painter = ui.painter();
+        painter.rect_filled(rect, shape.corner(14), mix(t.card(), t.raised(), hov));
+        soft_glow(
+            painter,
+            rect.center(),
+            rect.width().min(rect.height()) * 0.62,
+            Color32::from_rgba_unmultiplied(t.accent().r(), t.accent().g(), t.accent().b(), 36),
+        );
+        painter.rect_stroke(
+            rect,
+            shape.corner(14),
+            Stroke::new(1.0_f32, mix(t.strong_border(), t.accent(), hov)),
+            StrokeKind::Inside,
+        );
+        painter.text(
+            rect.center() - egui::vec2(0.0, 14.0),
+            egui::Align2::CENTER_CENTER,
+            icons::IMAGE,
+            icons::font(26.0),
+            mix(t.muted(), t.accent(), hov),
+        );
+        painter.text(
+            rect.center() + egui::vec2(0.0, 14.0),
+            egui::Align2::CENTER_CENTER,
+            tr("Choose image..."),
+            FontId::proportional(12.5),
+            mix(t.secondary(), t.ink(), hov),
+        );
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            actions.push(PageAction::OpenBackgroundImagePicker);
+        }
+    }
+}
+
+/// Renders the New Tab surface: fully customizable emblem, freely draggable
+/// search field, shortcuts, background image placement, Shield counters, and
+/// an animated live side-drawer customizer.
 pub fn render_new_tab(
     ui: &mut egui::Ui,
     theme: Theme,
@@ -594,354 +801,1347 @@ pub fn render_new_tab(
     let t = theme;
     let _ = language;
     paint_new_tab_backdrop(ui, state, prefs);
-    egui::ScrollArea::vertical()
-        .id_salt("bold_new_tab_scroll")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.add_space(48.0);
-            centered_column(ui, 760.0, |ui| {
-                // Emblem tile (4px grid, theme-tinted border + accent rule).
-                ui.vertical_centered(|ui| {
-                    let (tile_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(72.0, 72.0), Sense::hover());
-                    let painter = ui.painter();
-                    painter.rect_filled(tile_rect, shape.corner(16), t.card());
-                    painter.rect_stroke(
-                        tile_rect,
-                        shape.corner(16),
-                        Stroke::new(1.0_f32, t.strong_border()),
-                        StrokeKind::Inside,
-                    );
-                    let wolf_rect =
-                        Rect::from_center_size(tile_rect.center(), egui::vec2(48.0, 48.0));
-                    paint_wolf(painter, wolf_rect, true);
 
-                    ui.add_space(16.0);
-                    ui.label(
-                        RichText::new(if is_private { "Bold Private" } else { "Bold" })
-                            .size(32.0)
-                            .strong()
-                            .color(t.ink()),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(if is_private {
-                            tr("Private session — nothing is saved to this device")
-                        } else {
-                            tr("Private browsing with Bold Shield")
-                        })
-                        .size(13.0)
-                        .color(t.secondary()),
-                    );
-                });
+    let canvas_rect = ui.max_rect();
+    let full_avail = ui.available_size();
+    let target_drawer_w =
+        (full_avail.x * 0.36).clamp(272.0, 336.0).min((full_avail.x - 180.0).max(240.0));
+    let raw_t = ui.ctx().animate_bool_with_time(
+        egui::Id::unique("bold_ntp_drawer_anim"),
+        state.ntp_customizer_open,
+        0.24,
+    );
+    // Smooth cubic ease-out for drawer slide animation.
+    let drawer_t = 1.0 - (1.0 - raw_t).powi(3);
+    let drawer_w = if drawer_t > 0.01 {
+        target_drawer_w * drawer_t
+    } else {
+        0.0
+    };
+    let main_w = (full_avail.x - drawer_w - if drawer_w > 0.0 { 4.0 } else { 0.0 }).max(240.0);
+    let main_rect = Rect::from_min_size(canvas_rect.min, egui::vec2(main_w, full_avail.y));
 
-                ui.add_space(24.0);
-
-                // Search field with autocomplete suggestions.
-                let field_w = ui.available_width().min(620.0);
-                let pad = ((ui.available_width() - field_w) * 0.5).max(0.0);
-                let mut ntp_has_focus = false;
-                let mut ntp_submitted = false;
-                let mut ntp_items: Vec<(String, String, bool)> = Vec::new(); // (label, query_or_url, is_bookmark)
-                {
-                    let q_trim = state.ntp_search.trim();
-                    let q_lower = q_trim.to_lowercase();
-                    if !q_trim.is_empty() {
-                        for bm in bookmarks.iter() {
-                            if ntp_items.len() >= 4 {
-                                break;
-                            }
-                            if bm.title.to_lowercase().contains(&q_lower)
-                                || bm.url.to_lowercase().contains(&q_lower)
-                            {
-                                let label = if bm.title.trim().is_empty() {
-                                    bm.url.clone()
-                                } else {
-                                    format!("{} — {}", bm.title, bm.url)
-                                };
-                                ntp_items.push((label, bm.url.clone(), true));
-                            }
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        // Main customizable New Tab canvas.
+        ui.allocate_ui_with_layout(
+            egui::vec2(main_w, full_avail.y),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                // Top utility strip: fixed 44px height so right_to_left never eats page height.
+                ui.allocate_ui_with_layout(
+                    egui::vec2(main_w, 44.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.add_space(18.0);
+                        if prefs.ntp_logo_pos == NtpLogoPosition::TopLeft {
+                            render_compact_ntp_logo(ui, t, shape, is_private);
                         }
-                        for s in &state.ntp_suggestions {
-                            if ntp_items.len() >= 12 {
-                                break;
-                            }
-                            if !s.eq_ignore_ascii_case(q_trim) {
-                                ntp_items.push((s.clone(), s.clone(), false));
-                            }
-                        }
-                    }
-                }
-                ui.horizontal(|ui| {
-                    ui.add_space(pad);
-                    let resp = egui::Frame::NONE
-                        .fill(t.card())
-                        .stroke(Stroke::new(1.0_f32, t.strong_border()))
-                        .corner_radius(shape.corner(16))
-                        .inner_margin(Margin::symmetric(16, 9))
-                        .show(ui, |ui| {
-                            ui.set_width(field_w - 34.0);
-                            row(ui, |ui| {
-                                icon(ui, icons::SEARCH, 17.0, t.muted());
-                                ui.add_space(4.0);
-                                let edit_w = ui.available_width() - 44.0;
-                                let edit = ui.add(
-                                    egui::TextEdit::singleline(&mut state.ntp_search)
-                                        .frame(egui::Frame::default())
-                                        .desired_width(edit_w.max(120.0))
-                                        .hint_text(
-                                            RichText::new(tr("Search or enter address"))
-                                                .size(14.5)
-                                                .color(t.muted()),
-                                        )
-                                        .margin(Margin::symmetric(4, 6)),
-                                );
-                                ntp_has_focus = edit.has_focus();
-                                if edit.changed() {
-                                    state.ntp_suggest_selected = None;
-                                    let q = state.ntp_search.trim().to_string();
-                                    state.ntp_suggest_open = !q.is_empty();
-                                    actions.push(PageAction::RequestNtpSuggestions(q));
-                                }
-                                if ntp_has_focus {
-                                    if !state.ntp_search.trim().is_empty() {
-                                        state.ntp_suggest_open = true;
-                                    }
-                                    let count = ntp_items.len();
-                                    let (down, up, tab, esc, enter) = ui.input(|i| {
-                                        (
-                                            i.key_pressed(egui::Key::ArrowDown),
-                                            i.key_pressed(egui::Key::ArrowUp),
-                                            i.key_pressed(egui::Key::Tab),
-                                            i.key_pressed(egui::Key::Escape),
-                                            i.key_pressed(egui::Key::Enter),
-                                        )
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(18.0);
+                            let open_anim = ui.ctx().animate_bool_with_time(
+                                egui::Id::unique("bold_cust_btn_open"),
+                                state.ntp_customizer_open,
+                                0.18,
+                            );
+                            let cust_fill = mix(t.card(), t.accent(), open_anim);
+                            let cust_ink = mix(t.ink(), t.accent_ink(), open_anim);
+                            let cust_border = mix(t.strong_border(), t.accent(), open_anim);
+                            let btn_resp = egui::Frame::NONE
+                                .fill(cust_fill)
+                                .stroke(Stroke::new(1.0_f32, cust_border))
+                                .corner_radius(shape.corner(12))
+                                .inner_margin(Margin::symmetric(12, 6))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        ui.label(icons::text(
+                                            icons::SLIDERS_HORIZONTAL,
+                                            14.0,
+                                            cust_ink,
+                                        ));
+                                        ui.label(
+                                            RichText::new(tr("Customize"))
+                                                .size(12.5)
+                                                .strong()
+                                                .color(cust_ink),
+                                        );
                                     });
-                                    if esc {
-                                        state.ntp_suggest_open = false;
-                                        state.ntp_suggest_selected = None;
-                                    }
-                                    if count > 0 {
-                                        if down {
-                                            state.ntp_suggest_selected = Some(match state.ntp_suggest_selected {
-                                                None => 0,
-                                                Some(i) => (i + 1).min(count - 1),
-                                            });
-                                        }
-                                        if up {
-                                            state.ntp_suggest_selected = Some(match state.ntp_suggest_selected {
-                                                None => count - 1,
-                                                Some(0) => 0,
-                                                Some(i) => i - 1,
-                                            });
-                                        }
-                                        if tab {
-                                            let pick = state.ntp_suggest_selected.unwrap_or(0).min(count - 1);
-                                            state.ntp_search = ntp_items[pick].1.clone();
-                                            state.ntp_suggest_selected = None;
-                                            edit.request_focus();
-                                            ui.input_mut(|i| {
-                                                i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
-                                            });
-                                        }
-                                    }
-                                    if enter {
-                                        if let Some(i) = state.ntp_suggest_selected {
-                                            if let Some((_, val, _)) = ntp_items.get(i) {
-                                                state.ntp_search = val.clone();
-                                            }
-                                        }
-                                        ntp_submitted = true;
-                                    }
+                                })
+                                .response
+                                .interact(Sense::click())
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if btn_resp.clicked() {
+                                state.ntp_customizer_open = !state.ntp_customizer_open;
+                            }
+                            if prefs.ntp_logo_pos == NtpLogoPosition::TopRight {
+                                ui.add_space(12.0);
+                                render_compact_ntp_logo(ui, t, shape, is_private);
+                            }
+                        });
+                    },
+                );
+
+                egui::ScrollArea::vertical()
+                    .id_salt("bold_new_tab_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let bg_tex = state.background_texture.clone();
+                        let split_card = matches!(prefs.bg_fit, BgFit::CardLeft | BgFit::CardRight)
+                            && ui.available_width() >= 680.0;
+
+                        // Optional Top Banner image mode (shows placeholder card if no image picked yet).
+                        if prefs.bg_fit == BgFit::TopBanner {
+                            ui.add_space(10.0);
+                            aligned_column(ui, 860.0, prefs.ntp_align, |ui| {
+                                let bw = ui.available_width();
+                                render_image_slot_card(
+                                    ui,
+                                    egui::vec2(bw, 190.0),
+                                    bg_tex.as_ref(),
+                                    prefs.bg_position,
+                                    shape,
+                                    t,
+                                    actions,
+                                );
+                            });
+                        }
+
+                        if split_card {
+                            let card_on_left = prefs.bg_fit == BgFit::CardLeft;
+                            ui.add_space(18.0);
+                            let total_w = ui.available_width();
+                            let side_w = (total_w * 0.34).clamp(210.0, 380.0);
+                            let content_w = (total_w - side_w - 48.0).max(340.0);
+                            let card_h = (full_avail.y - 110.0).clamp(300.0, 560.0);
+                            ui.horizontal_top(|ui| {
+                                ui.add_space(18.0);
+                                if card_on_left {
+                                    render_image_slot_card(
+                                        ui,
+                                        egui::vec2(side_w, card_h),
+                                        bg_tex.as_ref(),
+                                        prefs.bg_position,
+                                        shape,
+                                        t,
+                                        actions,
+                                    );
+                                    ui.add_space(16.0);
                                 }
-                                if edit.lost_focus()
-                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                {
-                                    ntp_submitted = true;
-                                }
-                                let go_clicked = ui
-                                    .add(
-                                        egui::Button::new(icons::text(
-                                            icons::ARROW_RIGHT,
-                                            16.0,
-                                            t.accent_ink(),
-                                        ))
-                                        .fill(t.accent())
-                                        .stroke(Stroke::NONE)
-                                        .corner_radius(shape.corner(10))
-                                        .min_size(egui::vec2(34.0, 30.0)),
-                                    )
-                                    .on_hover_text("Go")
-                                    .clicked();
-                                if (ntp_submitted || go_clicked) && !state.ntp_search.trim().is_empty() {
-                                    let q = std::mem::take(&mut state.ntp_search);
-                                    state.ntp_suggestions.clear();
-                                    state.ntp_suggest_open = false;
-                                    state.ntp_suggest_selected = None;
-                                    actions.push(PageAction::Search(q));
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(content_w, card_h),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        render_ntp_main_blocks(
+                                            ui,
+                                            t,
+                                            shape,
+                                            is_private,
+                                            state,
+                                            prefs,
+                                            shield,
+                                            &snap,
+                                            bookmarks,
+                                            favicons,
+                                            main_rect,
+                                            actions,
+                                        );
+                                    },
+                                );
+                                if !card_on_left {
+                                    ui.add_space(16.0);
+                                    render_image_slot_card(
+                                        ui,
+                                        egui::vec2(side_w, card_h),
+                                        bg_tex.as_ref(),
+                                        prefs.bg_position,
+                                        shape,
+                                        t,
+                                        actions,
+                                    );
                                 }
                             });
-                        })
-                        .response;
-                    let _ = resp;
-                });
-
-                // New Tab autocomplete dropdown.
-                if state.ntp_suggest_open && !ntp_items.is_empty() {
-                    let mut picked: Option<String> = None;
-                    let mut popup_hovered = false;
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(pad);
-                        let frame_resp = egui::Frame::NONE
-                            .fill(t.card())
-                            .stroke(Stroke::new(1.0_f32, t.border()))
-                            .corner_radius(shape.corner(14))
-                            .inner_margin(Margin::symmetric(10, 6))
-                            .show(ui, |ui| {
-                                let row_w = (field_w - 22.0).max(200.0);
-                                ui.vertical(|ui| {
-                                    ui.set_width(row_w);
-                                    for (i, (label, value, is_bm)) in ntp_items.iter().enumerate() {
-                                        let (rect, resp) = ui.allocate_exact_size(
-                                            egui::vec2(row_w, 32.0),
-                                            Sense::click(),
-                                        );
-                                        let is_sel = state.ntp_suggest_selected == Some(i);
-                                        if is_sel || resp.hovered() {
-                                            ui.painter().rect_filled(
-                                                rect,
-                                                shape.corner(8),
-                                                t.hover(),
-                                            );
-                                        }
-                                        ui.painter().text(
-                                            egui::pos2(rect.left() + 14.0, rect.center().y),
-                                            egui::Align2::CENTER_CENTER,
-                                            if *is_bm { icons::BOOKMARK } else { icons::SEARCH },
-                                            icons::font(13.0),
-                                            if is_sel { t.accent() } else { t.muted() },
-                                        );
-                                        let txt: String = label.chars().take(64).collect();
-                                        ui.painter().text(
-                                            egui::pos2(rect.left() + 32.0, rect.center().y),
-                                            egui::Align2::LEFT_CENTER,
-                                            txt,
-                                            FontId::proportional(13.0),
-                                            t.ink(),
-                                        );
-                                        if resp.clicked() {
-                                            picked = Some(value.clone());
-                                        }
+                        } else {
+                            let target_top_pad = match prefs.ntp_search_pos {
+                                NtpSearchPosition::Top => 10.0,
+                                NtpSearchPosition::Center => 36.0,
+                                NtpSearchPosition::Bottom => {
+                                    if !prefs.ntp_show_shortcuts && !prefs.ntp_show_stats {
+                                        (full_avail.y * 0.36).clamp(36.0, 260.0)
+                                    } else {
+                                        24.0
                                     }
-                                });
-                            })
-                            .response;
-                        popup_hovered = frame_resp.hovered();
+                                }
+                            };
+                            let top_pad = ui.ctx().animate_value_with_time(
+                                egui::Id::unique("bold_ntp_top_pad"),
+                                target_top_pad,
+                                0.22,
+                            );
+                            ui.add_space(top_pad);
+                            aligned_column(ui, 760.0, prefs.ntp_align, |ui| {
+                                render_ntp_main_blocks(
+                                    ui,
+                                    t,
+                                    shape,
+                                    is_private,
+                                    state,
+                                    prefs,
+                                    shield,
+                                    &snap,
+                                    bookmarks,
+                                    favicons,
+                                    main_rect,
+                                    actions,
+                                );
+                            });
+                        }
+                        ui.add_space(40.0);
                     });
-                    if let Some(q) = picked {
-                        state.ntp_search.clear();
+            },
+        );
+
+        // Animated live slide-out Customizer Drawer on the right edge of New Tab.
+        if drawer_w > 4.0 {
+            ui.add_space(4.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(drawer_w, full_avail.y),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_opacity(drawer_t.clamp(0.0, 1.0));
+                    egui::Frame::NONE
+                        .fill(t.card())
+                        .stroke(Stroke::new(1.0_f32, t.strong_border()))
+                        .inner_margin(Margin::symmetric(14, 14))
+                        .show(ui, |ui| {
+                            let inner_w = (drawer_w - 28.0).max(120.0);
+                            ui.set_width(inner_w);
+                            ui.set_min_height((full_avail.y - 28.0).max(200.0));
+                            ui.vertical(|ui| {
+                                ui.set_width(inner_w);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(inner_w, 26.0),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        icon(ui, icons::SLIDERS_HORIZONTAL, 15.0, t.accent());
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            RichText::new(tr("Customize Interface"))
+                                                .strong()
+                                                .size(14.5)
+                                                .color(t.ink()),
+                                        );
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(icons::text(
+                                                            icons::X,
+                                                            14.0,
+                                                            t.secondary(),
+                                                        ))
+                                                        .frame(false),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    state.ntp_customizer_open = false;
+                                                }
+                                            },
+                                        );
+                                    },
+                                );
+                                ui.add_space(6.0);
+                                ui.separator();
+                                ui.add_space(6.0);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("bold_ntp_customizer_scroll")
+                                    .max_height((full_avail.y - 76.0).max(160.0))
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.set_width((inner_w - 10.0).max(100.0));
+                                        render_layout_customizer_controls(
+                                            ui, t, shape, state, prefs, actions, true,
+                                        );
+                                    });
+                            });
+                        });
+                },
+            );
+        }
+    });
+
+    // While actively dragging the search bar, draw a sleek floating drag preview
+    // and magnetic center guide so the user sees exactly where it will land.
+    if state.ntp_dragging_search {
+        render_dragging_search_ghost(ui, t, shape, state, prefs, main_rect, actions);
+    }
+}
+
+fn aligned_column<R>(
+    ui: &mut egui::Ui,
+    max_width: f32,
+    align: NtpAlignment,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let avail = ui.available_width();
+    let w = avail.min(max_width);
+    let target_pad = match align {
+        NtpAlignment::Left => 24.0_f32.min((avail - w).max(0.0)),
+        NtpAlignment::Center => ((avail - w) * 0.5).max(0.0),
+        NtpAlignment::Right => (avail - w - 24.0).max(0.0),
+    };
+    let pad = ui
+        .ctx()
+        .animate_value_with_time(egui::Id::unique("bold_ntp_align_pad"), target_pad, 0.22)
+        .clamp(0.0, (avail - w).max(0.0));
+    ui.horizontal(|ui| {
+        ui.add_space(pad);
+        ui.vertical(|ui| {
+            ui.set_width(w);
+            ui.set_max_width(w);
+            add(ui)
+        })
+        .inner
+    })
+    .inner
+}
+
+fn render_compact_ntp_logo(
+    ui: &mut egui::Ui,
+    t: Theme,
+    shape: ShapeStyle,
+    is_private: bool,
+) {
+    egui::Frame::NONE
+        .fill(t.card())
+        .stroke(Stroke::new(1.0_f32, t.border()))
+        .corner_radius(shape.corner(10))
+        .inner_margin(Margin::symmetric(10, 5))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
+                paint_wolf(ui.painter(), r, true);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(if is_private { "Bold Private" } else { "Bold" })
+                        .strong()
+                        .size(14.0)
+                        .color(t.ink()),
+                );
+            });
+        });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_ntp_main_blocks(
+    ui: &mut egui::Ui,
+    t: Theme,
+    shape: ShapeStyle,
+    is_private: bool,
+    state: &mut InternalPagesState,
+    prefs: &mut BrowserPreferences,
+    shield: &Shield,
+    snap: &bold_shield::ShieldSnapshot,
+    bookmarks: &[Bookmark],
+    favicons: &HashMap<String, egui::TextureHandle>,
+    main_rect: Rect,
+    actions: &mut Vec<PageAction>,
+) {
+    let logo_pos = prefs.ntp_logo_pos;
+    let align = prefs.ntp_align;
+    let show_theme_strip = prefs.ntp_show_theme_strip;
+    let show_shortcuts = prefs.ntp_show_shortcuts;
+    let show_stats = prefs.ntp_show_stats;
+
+    let render_logo = |ui: &mut egui::Ui| {
+        if logo_pos != NtpLogoPosition::AboveSearch {
+            return;
+        }
+        let align_ui = |ui: &mut egui::Ui, inner: &mut dyn FnMut(&mut egui::Ui)| match align {
+            NtpAlignment::Left => ui.vertical(inner),
+            NtpAlignment::Center => ui.vertical_centered(inner),
+            NtpAlignment::Right => {
+                ui.with_layout(egui::Layout::top_down(egui::Align::RIGHT), inner)
+            }
+        };
+        align_ui(ui, &mut |ui| {
+            let (tile_rect, tile_resp) =
+                ui.allocate_exact_size(egui::vec2(72.0, 72.0), Sense::hover());
+            let tile_hov = ui.ctx().animate_bool_with_time(
+                tile_resp.id.with("emblem_hov"),
+                tile_resp.hovered(),
+                0.20,
+            );
+            let lift = -4.0 * tile_hov;
+            let draw_rect = tile_rect.translate(egui::vec2(0.0, lift));
+            let painter = ui.painter();
+            if tile_hov > 0.01 {
+                soft_glow(
+                    painter,
+                    draw_rect.center(),
+                    54.0 + 10.0 * tile_hov,
+                    Color32::from_rgba_unmultiplied(
+                        t.accent().r(),
+                        t.accent().g(),
+                        t.accent().b(),
+                        (48.0 * tile_hov) as u8,
+                    ),
+                );
+            }
+            painter.rect_filled(draw_rect, shape.corner(16), mix(t.card(), t.raised(), tile_hov * 0.6));
+            painter.rect_stroke(
+                draw_rect,
+                shape.corner(16),
+                Stroke::new(1.0 + 0.6 * tile_hov, mix(t.strong_border(), t.accent(), tile_hov)),
+                StrokeKind::Inside,
+            );
+            let wolf_sz = 48.0 + 4.0 * tile_hov;
+            let wolf_rect =
+                Rect::from_center_size(draw_rect.center(), egui::vec2(wolf_sz, wolf_sz));
+            paint_wolf(painter, wolf_rect, true);
+
+            ui.add_space(14.0);
+            ui.label(
+                RichText::new(if is_private { "Bold Private" } else { "Bold" })
+                    .size(32.0)
+                    .strong()
+                    .color(t.ink()),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(if is_private {
+                    tr("Private session — nothing is saved to this device")
+                } else {
+                    tr("Private browsing with Bold Shield")
+                })
+                .size(13.0)
+                .color(t.secondary()),
+            );
+        });
+        ui.add_space(22.0);
+    };
+
+    let render_stats = |ui: &mut egui::Ui| {
+        if !show_stats {
+            return;
+        }
+        egui::Frame::NONE
+            .fill(t.card())
+            .stroke(Stroke::new(1.0_f32, t.border()))
+            .corner_radius(shape.corner(14))
+            .inner_margin(Margin::symmetric(8, 16))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let metrics: [(String, String, bool); 4] = [
+                    (snap.blocked.to_string(), tr("Trackers & ads blocked"), true),
+                    (format_bytes(snap.estimated_bytes_saved), tr("Bandwidth saved"), false),
+                    (format_duration_ms(snap.estimated_ms_saved), tr("Time saved"), false),
+                    (snap.rule_lines.to_string(), tr("Active filter rules"), false),
+                ];
+                ui.columns(4, |cols| {
+                    for (i, col) in cols.iter_mut().enumerate() {
+                        let (value, label, accent) = &metrics[i];
+                        col.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new(value)
+                                    .font(FontId::monospace(22.0))
+                                    .color(if *accent { t.accent() } else { t.ink() }),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(label.as_str())
+                                    .size(11.5)
+                                    .color(t.muted()),
+                            );
+                        });
+                    }
+                });
+            });
+        ui.add_space(22.0);
+    };
+
+    // Determine which of the 5 non-overlapping vertical slots holds the search bar:
+    // 0 = Above Logo, 1 = Below Logo, 2 = Below Theme Bar, 3 = Below Shortcuts, 4 = Bottom.
+    let target_slot = if prefs.ntp_search_free_pos {
+        search_slot_from_y(prefs.ntp_search_y)
+    } else if prefs.ntp_search_pos == NtpSearchPosition::Bottom {
+        4
+    } else if prefs.ntp_shortcuts_above_search {
+        3
+    } else {
+        1
+    };
+    let dragging = state.ntp_dragging_search;
+
+    let maybe_slot = |ui: &mut egui::Ui, slot: usize, state: &mut InternalPagesState, prefs: &mut BrowserPreferences, actions: &mut Vec<PageAction>| {
+        if dragging {
+            render_drop_slot_indicator(ui, t, shape, target_slot == slot);
+        } else if target_slot == slot {
+            render_ntp_search_box(ui, t, shape, state, prefs, bookmarks, main_rect, false, actions);
+            ui.add_space(20.0);
+        }
+    };
+
+    // Slot 0: Above Logo
+    maybe_slot(ui, 0, state, prefs, actions);
+
+    // Block 1: Logo
+    render_logo(ui);
+
+    // Slot 1: Below Logo (default)
+    maybe_slot(ui, 1, state, prefs, actions);
+
+    // Block 2: Quick Theme Bar
+    if show_theme_strip {
+        render_quick_appearance(ui, t, shape, actions);
+        ui.add_space(24.0);
+    }
+
+    // Slot 2: Below Theme Bar
+    maybe_slot(ui, 2, state, prefs, actions);
+
+    // Block 3: Shortcuts
+    if show_shortcuts {
+        render_shortcut_section(ui, t, shape, bookmarks, favicons, actions);
+        ui.add_space(22.0);
+    }
+
+    // Slot 3: Below Shortcuts
+    maybe_slot(ui, 3, state, prefs, actions);
+
+    // Block 4: Bold Shield Stats
+    render_stats(ui);
+
+    // Slot 4: Bottom (below Stats)
+    maybe_slot(ui, 4, state, prefs, actions);
+
+    if prefs.ntp_show_hints {
+        ui.vertical_centered(|ui| {
+            ui.horizontal(|ui| {
+                let hints = [
+                    ("Ctrl T", "New tab"),
+                    ("Ctrl L", "Address bar"),
+                    ("Ctrl K", "Switch tabs"),
+                    ("F12", "DevTools"),
+                ];
+                let approx = 4.0 * 132.0 - 14.0;
+                let pad = ((ui.available_width() - approx) * 0.5).max(0.0);
+                ui.add_space(pad);
+                for (key, what) in hints {
+                    kbd(ui, t, shape, key);
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(what).size(11.5).color(t.secondary()));
+                    ui.add_space(14.0);
+                }
+            });
+        });
+        ui.add_space(22.0);
+    }
+
+    ui.vertical_centered(|ui| {
+        let mode = if shield.config().enabled {
+            tr("Shield on")
+        } else {
+            tr("Shield off")
+        };
+        ui.label(
+            RichText::new(format!(
+                "Bold {}  ·  Rust shell  ·  WebView2 page engine  ·  {mode}{}",
+                env!("CARGO_PKG_VERSION"),
+                if is_private { "  ·  Private" } else { "" }
+            ))
+            .size(11.0)
+            .color(t.muted()),
+        );
+    });
+}
+
+/// Converts normalized `ntp_search_y` (`0.0..=1.0`) into one of 5 clean,
+/// non-overlapping vertical layout slots in the New Tab scroll flow:
+/// 0 = Top (above logo), 1 = Below logo, 2 = Below theme strip,
+/// 3 = Below shortcuts, 4 = Bottom (below stats).
+fn search_slot_from_y(y: f32) -> usize {
+    if y < 0.18 {
+        0
+    } else if y < 0.38 {
+        1
+    } else if y < 0.58 {
+        2
+    } else if y < 0.78 {
+        3
+    } else {
+        4
+    }
+}
+
+/// Renders a glowing drop-zone indicator bar while the user is dragging the
+/// search bar, showing exactly where it will settle without overlapping anything.
+fn render_drop_slot_indicator(
+    ui: &mut egui::Ui,
+    t: Theme,
+    shape: ShapeStyle,
+    active: bool,
+) {
+    let h = if active { 14.0 } else { 4.0 };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), Sense::hover());
+    if active {
+        let bar = Rect::from_center_size(rect.center(), egui::vec2((rect.width() * 0.75).max(160.0), 4.0));
+        ui.painter().rect_filled(bar, shape.corner(2), t.accent());
+    }
+}
+
+/// Renders the smooth floating ghost & magnetic center guide ONLY while the
+/// user is actively dragging the search bar; releasing drops it cleanly into
+/// its non-overlapping slot inside the page scroll flow.
+fn render_dragging_search_ghost(
+    ui: &mut egui::Ui,
+    t: Theme,
+    shape: ShapeStyle,
+    state: &mut InternalPagesState,
+    prefs: &mut BrowserPreferences,
+    main_rect: Rect,
+    actions: &mut Vec<PageAction>,
+) {
+    let pointer_down = ui.input(|i| i.pointer.primary_down());
+    if let Some(ptr) = ui.ctx().pointer_interact_pos() {
+        let target = ptr + state.ntp_drag_grab_offset;
+        let mut nx = ((target.x - main_rect.left()) / main_rect.width().max(1.0)).clamp(0.0, 1.0);
+        let ny = ((target.y - main_rect.top()) / main_rect.height().max(1.0)).clamp(0.02, 0.98);
+        if (nx - 0.5).abs() < 0.03 {
+            nx = 0.5;
+        }
+        prefs.ntp_search_x = nx;
+        prefs.ntp_search_y = ny;
+
+        let fg = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("bold_ntp_drag_guides"),
+        ));
+        if (nx - 0.5).abs() < 0.008 {
+            let cx = main_rect.center().x;
+            fg.line_segment(
+                [egui::pos2(cx, main_rect.top() + 44.0), egui::pos2(cx, main_rect.bottom())],
+                Stroke::new(
+                    1.0,
+                    Color32::from_rgba_unmultiplied(t.accent().r(), t.accent().g(), t.accent().b(), 140),
+                ),
+            );
+        }
+
+        let ghost_w = prefs
+            .ntp_search_width
+            .clamp(380.0, 760.0)
+            .min((main_rect.width() - 48.0).max(240.0));
+        let ghost_rect = Rect::from_center_size(
+            egui::pos2(
+                target.x.clamp(main_rect.left() + ghost_w * 0.5 + 12.0, main_rect.right() - ghost_w * 0.5 - 12.0),
+                target.y.clamp(main_rect.top() + 56.0, main_rect.bottom() - 32.0),
+            ),
+            egui::vec2(ghost_w, 46.0),
+        );
+        fg.rect_filled(
+            ghost_rect,
+            shape.corner(16),
+            Color32::from_rgba_unmultiplied(t.card().r(), t.card().g(), t.card().b(), 215),
+        );
+        fg.rect_stroke(
+            ghost_rect,
+            shape.corner(16),
+            Stroke::new(2.0, t.accent()),
+            StrokeKind::Inside,
+        );
+        fg.text(
+            ghost_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            tr("Search or enter address"),
+            FontId::proportional(13.5),
+            t.ink(),
+        );
+    }
+
+    if !pointer_down {
+        state.ntp_dragging_search = false;
+        actions.push(PageAction::SavePreferences);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_ntp_search_box(
+    ui: &mut egui::Ui,
+    t: Theme,
+    shape: ShapeStyle,
+    state: &mut InternalPagesState,
+    prefs: &mut BrowserPreferences,
+    bookmarks: &[Bookmark],
+    main_rect: Rect,
+    _floating: bool,
+    actions: &mut Vec<PageAction>,
+) {
+    let target_w = ui.available_width().min(prefs.ntp_search_width.clamp(380.0, 760.0));
+    let field_w = ui
+        .ctx()
+        .animate_value_with_time(egui::Id::unique("bold_ntp_search_w_anim"), target_w, 0.18)
+        .min(ui.available_width());
+    let max_pad = (ui.available_width() - field_w).max(0.0);
+    let target_pad = if prefs.ntp_search_free_pos {
+        max_pad * prefs.ntp_search_x.clamp(0.0, 1.0)
+    } else {
+        match prefs.ntp_align {
+            NtpAlignment::Left => 0.0,
+            NtpAlignment::Center => max_pad * 0.5,
+            NtpAlignment::Right => max_pad,
+        }
+    };
+    let pad = if state.ntp_dragging_search {
+        target_pad
+    } else {
+        ui.ctx()
+            .animate_value_with_time(egui::Id::unique("bold_ntp_search_pad_anim"), target_pad, 0.20)
+            .clamp(0.0, max_pad)
+    };
+    let mut ntp_has_focus = false;
+    let mut ntp_submitted = false;
+    let mut ntp_items: Vec<(String, String, bool)> = Vec::new();
+    {
+        let q_trim = state.ntp_search.trim();
+        let q_lower = q_trim.to_lowercase();
+        if !q_trim.is_empty() {
+            for bm in bookmarks.iter() {
+                if ntp_items.len() >= 4 {
+                    break;
+                }
+                if bm.title.to_lowercase().contains(&q_lower)
+                    || bm.url.to_lowercase().contains(&q_lower)
+                {
+                    let label = if bm.title.trim().is_empty() {
+                        bm.url.clone()
+                    } else {
+                        format!("{} — {}", bm.title, bm.url)
+                    };
+                    ntp_items.push((label, bm.url.clone(), true));
+                }
+            }
+            for s in &state.ntp_suggestions {
+                if ntp_items.len() >= 12 {
+                    break;
+                }
+                if !s.eq_ignore_ascii_case(q_trim) {
+                    ntp_items.push((s.clone(), s.clone(), false));
+                }
+            }
+        }
+    }
+    let border_col = if state.ntp_dragging_search {
+        t.accent()
+    } else {
+        t.strong_border()
+    };
+    let border_w = if state.ntp_dragging_search { 2.0 } else { 1.0 };
+    ui.horizontal(|ui| {
+        ui.add_space(pad);
+        let frame_out = egui::Frame::NONE
+            .fill(t.card())
+            .stroke(Stroke::new(border_w, border_col))
+            .corner_radius(shape.corner(16))
+            .inner_margin(Margin::symmetric(12, 9))
+            .show(ui, |ui| {
+                ui.set_width((field_w - 26.0).max(200.0));
+                row(ui, |ui| {
+                    // Draggable grip handle: grab & drag to place search bar anywhere!
+                    let (grip_rect, grip_resp) =
+                        ui.allocate_exact_size(egui::vec2(20.0, 28.0), Sense::drag());
+                    let grip_hov = ui.ctx().animate_bool_with_time(
+                        grip_resp.id.with("grip_hov"),
+                        grip_resp.hovered() || state.ntp_dragging_search,
+                        0.14,
+                    );
+                    ui.painter().text(
+                        grip_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        icons::GRIP_VERTICAL,
+                        icons::font(15.0),
+                        mix(t.muted(), t.accent(), grip_hov),
+                    );
+                    let grip_resp = grip_resp
+                        .on_hover_cursor(if state.ntp_dragging_search {
+                            egui::CursorIcon::Grabbing
+                        } else {
+                            egui::CursorIcon::Grab
+                        })
+                        .on_hover_text(tr("Drag to move search bar anywhere"));
+                    if grip_resp.drag_started() {
+                        state.ntp_dragging_search = true;
+                        prefs.ntp_search_free_pos = true;
+                        if let Some(ptr) = ui.ctx().pointer_interact_pos() {
+                            let box_center = egui::pos2(
+                                grip_rect.left() + field_w * 0.5 - 12.0,
+                                grip_rect.center().y,
+                            );
+                            state.ntp_drag_grab_offset = box_center - ptr;
+                            let cx = ((box_center.x - main_rect.left()) / main_rect.width().max(1.0))
+                                .clamp(0.06, 0.94);
+                            let cy = ((box_center.y - main_rect.top()) / main_rect.height().max(1.0))
+                                .clamp(0.08, 0.90);
+                            prefs.ntp_search_x = cx;
+                            prefs.ntp_search_y = cy;
+                        }
+                    }
+                    if grip_resp.dragged() {
+                        if let Some(ptr) = ui.ctx().pointer_interact_pos() {
+                            let target = ptr + state.ntp_drag_grab_offset;
+                            let mut nx = ((target.x - main_rect.left()) / main_rect.width().max(1.0))
+                                .clamp(0.06, 0.94);
+                            let mut ny = ((target.y - main_rect.top()) / main_rect.height().max(1.0))
+                                .clamp(0.08, 0.90);
+                            // Gentle magnetic snap to horizontal & vertical center.
+                            if (nx - 0.5).abs() < 0.016 {
+                                nx = 0.5;
+                            }
+                            if (ny - 0.5).abs() < 0.016 {
+                                ny = 0.5;
+                            }
+                            prefs.ntp_search_x = nx;
+                            prefs.ntp_search_y = ny;
+                        }
+                    }
+                    if grip_resp.drag_stopped() {
+                        state.ntp_dragging_search = false;
+                        actions.push(PageAction::SavePreferences);
+                    }
+
+                    icon(ui, icons::SEARCH, 17.0, t.muted());
+                    ui.add_space(4.0);
+                    let edit_w = ui.available_width() - 44.0;
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut state.ntp_search)
+                            .frame(egui::Frame::default())
+                            .desired_width(edit_w.max(120.0))
+                            .hint_text(
+                                RichText::new(tr("Search or enter address"))
+                                    .size(14.5)
+                                    .color(t.muted()),
+                            )
+                            .margin(Margin::symmetric(4, 6)),
+                    );
+                    ntp_has_focus = edit.has_focus();
+                    if edit.changed() {
+                        state.ntp_suggest_selected = None;
+                        let q = state.ntp_search.trim().to_string();
+                        state.ntp_suggest_open = !q.is_empty();
+                        actions.push(PageAction::RequestNtpSuggestions(q));
+                    }
+                    if ntp_has_focus {
+                        if !state.ntp_search.trim().is_empty() {
+                            state.ntp_suggest_open = true;
+                        }
+                        let count = ntp_items.len();
+                        let (down, up, tab, esc, enter) = ui.input(|i| {
+                            (
+                                i.key_pressed(egui::Key::ArrowDown),
+                                i.key_pressed(egui::Key::ArrowUp),
+                                i.key_pressed(egui::Key::Tab),
+                                i.key_pressed(egui::Key::Escape),
+                                i.key_pressed(egui::Key::Enter),
+                            )
+                        });
+                        if esc {
+                            state.ntp_suggest_open = false;
+                            state.ntp_suggest_selected = None;
+                        }
+                        if count > 0 {
+                            if down {
+                                state.ntp_suggest_selected = Some(match state.ntp_suggest_selected {
+                                    None => 0,
+                                    Some(i) => (i + 1).min(count - 1),
+                                });
+                            }
+                            if up {
+                                state.ntp_suggest_selected = Some(match state.ntp_suggest_selected {
+                                    None => count - 1,
+                                    Some(0) => 0,
+                                    Some(i) => i - 1,
+                                });
+                            }
+                            if tab {
+                                let pick = state.ntp_suggest_selected.unwrap_or(0).min(count - 1);
+                                state.ntp_search = ntp_items[pick].1.clone();
+                                state.ntp_suggest_selected = None;
+                                edit.request_focus();
+                                ui.input_mut(|i| {
+                                    i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
+                                });
+                            }
+                        }
+                        if enter {
+                            if let Some(i) = state.ntp_suggest_selected {
+                                if let Some((_, val, _)) = ntp_items.get(i) {
+                                    state.ntp_search = val.clone();
+                                }
+                            }
+                            ntp_submitted = true;
+                        }
+                    }
+                    if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        ntp_submitted = true;
+                    }
+                    let go_clicked = ui
+                        .add(
+                            egui::Button::new(icons::text(
+                                icons::ARROW_RIGHT,
+                                16.0,
+                                t.accent_ink(),
+                            ))
+                            .fill(t.accent())
+                            .stroke(Stroke::NONE)
+                            .corner_radius(shape.corner(10))
+                            .min_size(egui::vec2(34.0, 30.0)),
+                        )
+                        .on_hover_text("Go")
+                        .clicked();
+                    if (ntp_submitted || go_clicked) && !state.ntp_search.trim().is_empty() {
+                        let q = std::mem::take(&mut state.ntp_search);
                         state.ntp_suggestions.clear();
                         state.ntp_suggest_open = false;
                         state.ntp_suggest_selected = None;
                         actions.push(PageAction::Search(q));
-                    } else if !ntp_has_focus && !popup_hovered && ui.input(|i| i.pointer.any_released()) {
-                        state.ntp_suggest_open = false;
                     }
-                }
-
-                ui.add_space(20.0);
-
-                // Quick theme & shape strip: pick any colour theme right on the start screen.
-                render_quick_appearance(ui, t, shape, actions);
-
-                ui.add_space(28.0);
-
-                // Shortcuts row.
-                render_shortcut_section(ui, t, shape, bookmarks, favicons, actions);
-
-                ui.add_space(24.0);
-
-                // Shield ledger strip (unslop: numbers + quiet labels only, tabular mono,
-                // accent reserved for the single primary metric).
-                egui::Frame::NONE
-                    .fill(t.card())
-                    .stroke(Stroke::new(1.0_f32, t.border()))
-                    .corner_radius(shape.corner(14))
-                    .inner_margin(Margin::symmetric(8, 16))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let metrics: [(String, String, bool); 4] = [
-                            (snap.blocked.to_string(), tr("Trackers & ads blocked"), true),
-                            (format_bytes(snap.estimated_bytes_saved), tr("Bandwidth saved"), false),
-                            (format_duration_ms(snap.estimated_ms_saved), tr("Time saved"), false),
-                            (snap.rule_lines.to_string(), tr("Active filter rules"), false),
-                        ];
-                        ui.columns(4, |cols| {
-                            for (i, col) in cols.iter_mut().enumerate() {
-                                let (value, label, accent) = &metrics[i];
-                                col.vertical_centered(|ui| {
-                                    ui.label(
-                                        RichText::new(value)
-                                            .font(FontId::monospace(22.0))
-                                            .color(if *accent { t.accent() } else { t.ink() }),
-                                    );
-                                    ui.add_space(4.0);
-                                    ui.label(
-                                        RichText::new(label.as_str())
-                                            .size(11.5)
-                                            .color(t.muted()),
-                                    );
-                                });
-                            }
-                        });
-                    });
-
-                ui.add_space(24.0);
-
-                // Keyboard hints.
-                ui.vertical_centered(|ui| {
-                    ui.horizontal(|ui| {
-                        let hints = [
-                            ("Ctrl T", "New tab"),
-                            ("Ctrl L", "Address bar"),
-                            ("Ctrl K", "Switch tabs"),
-                            ("F12", "DevTools"),
-                        ];
-                        // Approximate width so the row sits centred.
-                        let approx = 4.0 * 132.0 - 14.0;
-                        let pad = ((ui.available_width() - approx) * 0.5).max(0.0);
-                        ui.add_space(pad);
-                        for (key, what) in hints {
-                            kbd(ui, t, shape, key);
-                            ui.add_space(2.0);
-                            ui.label(RichText::new(what).size(11.5).color(t.secondary()));
-                            ui.add_space(14.0);
-                        }
-                    });
-                });
-
-                ui.add_space(26.0);
-
-                ui.vertical_centered(|ui| {
-                    let mode = if shield.config().enabled {
-                        tr("Shield on")
-                    } else {
-                        tr("Shield off")
-                    };
-                    ui.label(
-                        RichText::new(format!(
-                            "Bold {}  ·  Rust shell  ·  WebView2 page engine  ·  {mode}{}",
-                            env!("CARGO_PKG_VERSION"),
-                            if is_private { "  ·  Private" } else { "" }
-                        ))
-                        .size(11.0)
-                        .color(t.muted()),
-                    );
                 });
             });
-            ui.add_space(48.0);
+        let _ = frame_out;
+    });
+
+    if state.ntp_suggest_open && !ntp_items.is_empty() {
+        let mut picked: Option<String> = None;
+        let mut popup_hovered = false;
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(pad);
+            let frame_resp = egui::Frame::NONE
+                .fill(t.card())
+                .stroke(Stroke::new(1.0_f32, t.border()))
+                .corner_radius(shape.corner(14))
+                .inner_margin(Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    let row_w = (field_w - 22.0).max(200.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(row_w);
+                        for (i, (label, value, is_bm)) in ntp_items.iter().enumerate() {
+                            let (rect, resp) =
+                                ui.allocate_exact_size(egui::vec2(row_w, 32.0), Sense::click());
+                            let is_sel = state.ntp_suggest_selected == Some(i);
+                            if is_sel || resp.hovered() {
+                                ui.painter().rect_filled(rect, shape.corner(8), t.hover());
+                            }
+                            ui.painter().text(
+                                egui::pos2(rect.left() + 14.0, rect.center().y),
+                                egui::Align2::CENTER_CENTER,
+                                if *is_bm { icons::BOOKMARK } else { icons::SEARCH },
+                                icons::font(13.0),
+                                if is_sel { t.accent() } else { t.muted() },
+                            );
+                            let txt: String = label.chars().take(64).collect();
+                            ui.painter().text(
+                                egui::pos2(rect.left() + 32.0, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                txt,
+                                FontId::proportional(13.0),
+                                t.ink(),
+                            );
+                            if resp.clicked() {
+                                picked = Some(value.clone());
+                            }
+                        }
+                    });
+                })
+                .response;
+            popup_hovered = frame_resp.hovered();
         });
+        if let Some(q) = picked {
+            state.ntp_search.clear();
+            state.ntp_suggestions.clear();
+            state.ntp_suggest_open = false;
+            state.ntp_suggest_selected = None;
+            actions.push(PageAction::Search(q));
+        } else if !ntp_has_focus && !popup_hovered && ui.input(|i| i.pointer.any_released()) {
+            state.ntp_suggest_open = false;
+        }
+    }
+}
+
+/// Animated pill toggle button used inside the live layout customizer.
+fn seg_chip(
+    ui: &mut egui::Ui,
+    t: Theme,
+    shape: ShapeStyle,
+    selected: bool,
+    label: String,
+) -> bool {
+    let id = ui.make_persistent_id(("bold_seg_chip", &label));
+    let sel_t = ui.ctx().animate_bool_with_time(id, selected, 0.16);
+    let fill = mix(t.raised(), t.accent(), sel_t);
+    let ink = mix(t.secondary(), t.accent_ink(), sel_t);
+    let border = mix(t.border(), t.accent(), sel_t);
+    ui.add(
+        egui::Button::new(RichText::new(label).size(11.5).color(ink))
+            .fill(fill)
+            .stroke(Stroke::new(1.0_f32, border))
+            .corner_radius(shape.corner(8))
+            .min_size(egui::vec2(0.0, 26.0)),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .clicked()
+}
+
+/// Shared interface & New Tab customization controls rendered both inside the
+/// New Tab live side drawer and in Settings → Customize Interface.
+fn render_layout_customizer_controls(
+    ui: &mut egui::Ui,
+    t: Theme,
+    shape: ShapeStyle,
+    state: &mut InternalPagesState,
+    prefs: &mut BrowserPreferences,
+    actions: &mut Vec<PageAction>,
+    compact: bool,
+) {
+    let mut changed = false;
+
+    // 1. Quick Layout Presets.
+    micro_label(ui, t, tr("Presets"));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        if seg_chip(ui, t, shape, false, tr("Classic")) {
+            prefs.reset_layout();
+            changed = true;
+        }
+        if seg_chip(ui, t, shape, false, tr("Minimal")) {
+            prefs.ntp_search_free_pos = false;
+            prefs.toolbar_position = ToolbarPosition::Top;
+            prefs.tabs_position = TabsPosition::Top;
+            prefs.toolbar_density = ToolbarDensity::Compact;
+            prefs.ntp_search_pos = NtpSearchPosition::Center;
+            prefs.ntp_align = NtpAlignment::Center;
+            prefs.ntp_search_width = 540.0;
+            prefs.ntp_logo_pos = NtpLogoPosition::AboveSearch;
+            prefs.ntp_show_theme_strip = false;
+            prefs.ntp_show_shortcuts = true;
+            prefs.ntp_show_stats = false;
+            prefs.ntp_show_hints = false;
+            prefs.ntp_shortcuts_above_search = false;
+            changed = true;
+        }
+        if seg_chip(ui, t, shape, false, tr("Vertical Pro")) {
+            prefs.ntp_search_free_pos = false;
+            prefs.tabs_position = TabsPosition::Left;
+            prefs.toolbar_position = ToolbarPosition::Top;
+            prefs.toolbar_density = ToolbarDensity::Compact;
+            prefs.ntp_search_pos = NtpSearchPosition::Top;
+            prefs.ntp_align = NtpAlignment::Left;
+            prefs.ntp_logo_pos = NtpLogoPosition::TopLeft;
+            prefs.ntp_show_shortcuts = true;
+            prefs.ntp_show_stats = true;
+            changed = true;
+        }
+        if seg_chip(ui, t, shape, false, tr("Bottom Dock")) {
+            prefs.ntp_search_free_pos = false;
+            prefs.toolbar_position = ToolbarPosition::Bottom;
+            prefs.tabs_position = TabsPosition::Bottom;
+            prefs.ntp_search_pos = NtpSearchPosition::Bottom;
+            prefs.ntp_align = NtpAlignment::Center;
+            prefs.ntp_logo_pos = NtpLogoPosition::AboveSearch;
+            changed = true;
+        }
+        if seg_chip(ui, t, shape, false, tr("Split Image")) {
+            prefs.ntp_search_free_pos = false;
+            prefs.bg_fit = BgFit::CardRight;
+            prefs.ntp_align = NtpAlignment::Left;
+            prefs.ntp_search_pos = NtpSearchPosition::Center;
+            prefs.ntp_logo_pos = NtpLogoPosition::AboveSearch;
+            changed = true;
+        }
+    });
+
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(10.0);
+
+    // 2. Browser Chrome Layout (toolbar + tabs + density).
+    ui.label(RichText::new(tr("Browser Layout")).strong().size(12.5).color(t.ink()));
+    ui.add_space(6.0);
+
+    micro_label(ui, t, tr("Address & search bar"));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for pos in ToolbarPosition::ALL {
+            let lbl = match pos {
+                ToolbarPosition::Top => tr("Top"),
+                ToolbarPosition::Bottom => tr("Bottom"),
+            };
+            if seg_chip(ui, t, shape, prefs.toolbar_position == pos, lbl) {
+                prefs.toolbar_position = pos;
+                changed = true;
+            }
+        }
+    });
+
+    ui.add_space(8.0);
+    micro_label(ui, t, tr("Tabs position"));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for pos in TabsPosition::ALL {
+            let lbl = match pos {
+                TabsPosition::Top => tr("Top"),
+                TabsPosition::Bottom => tr("Bottom"),
+                TabsPosition::Left => tr("Left"),
+                TabsPosition::Right => tr("Right"),
+            };
+            if seg_chip(ui, t, shape, prefs.tabs_position == pos, lbl) {
+                prefs.tabs_position = pos;
+                changed = true;
+            }
+        }
+    });
+
+    ui.add_space(8.0);
+    micro_label(ui, t, tr("Bar density"));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for d in ToolbarDensity::ALL {
+            let lbl = match d {
+                ToolbarDensity::Compact => tr("Compact"),
+                ToolbarDensity::Comfortable => tr("Comfortable"),
+                ToolbarDensity::Spacious => tr("Spacious"),
+            };
+            if seg_chip(ui, t, shape, prefs.toolbar_density == d, lbl) {
+                prefs.toolbar_density = d;
+                changed = true;
+            }
+        }
+    });
+
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(10.0);
+
+    // 3. New Tab Search & Logo placement.
+    ui.label(RichText::new(tr("New Tab Search")).strong().size(12.5).color(t.ink()));
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new(tr("Tip: Grab the grip handle on the search bar to drag & drop it anywhere!"))
+            .size(11.0)
+            .color(t.muted()),
+    );
+    if prefs.ntp_search_free_pos {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(tr("Free position active (dragged)"))
+                    .size(11.0)
+                    .color(t.accent()),
+            );
+            if ui.small_button(tr("Reset search position")).clicked() {
+                prefs.ntp_search_free_pos = false;
+                prefs.ntp_search_x = 0.50;
+                prefs.ntp_search_y = 0.42;
+                changed = true;
+            }
+        });
+    }
+    ui.add_space(6.0);
+
+    micro_label(ui, t, tr("Search position"));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for pos in NtpSearchPosition::ALL {
+            let lbl = match pos {
+                NtpSearchPosition::Top => tr("Top"),
+                NtpSearchPosition::Center => tr("Center"),
+                NtpSearchPosition::Bottom => tr("Bottom"),
+            };
+            if seg_chip(
+                ui,
+                t,
+                shape,
+                !prefs.ntp_search_free_pos && prefs.ntp_search_pos == pos,
+                lbl,
+            ) {
+                prefs.ntp_search_pos = pos;
+                prefs.ntp_search_free_pos = false;
+                changed = true;
+            }
+        }
+    });
+
+    ui.add_space(8.0);
+    micro_label(ui, t, tr("Alignment"));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for a in NtpAlignment::ALL {
+            let lbl = match a {
+                NtpAlignment::Left => tr("Left"),
+                NtpAlignment::Center => tr("Center"),
+                NtpAlignment::Right => tr("Right"),
+            };
+            if seg_chip(ui, t, shape, prefs.ntp_align == a, lbl) {
+                prefs.ntp_align = a;
+                prefs.ntp_search_free_pos = false;
+                changed = true;
+            }
+        }
+    });
+
+    ui.add_space(8.0);
+    micro_label(ui, t, tr("Search width"));
+    if ui
+        .add(
+            egui::Slider::new(&mut prefs.ntp_search_width, 380.0..=760.0)
+                .suffix(" px")
+                .step_by(10.0),
+        )
+        .changed()
+    {
+        changed = true;
+    }
+
+    ui.add_space(8.0);
+    micro_label(ui, t, tr("Logo position"));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for pos in NtpLogoPosition::ALL {
+            let lbl = match pos {
+                NtpLogoPosition::AboveSearch => tr("Above search"),
+                NtpLogoPosition::TopLeft => tr("Top left"),
+                NtpLogoPosition::TopRight => tr("Top right"),
+                NtpLogoPosition::Hidden => tr("Hidden"),
+            };
+            if seg_chip(ui, t, shape, prefs.ntp_logo_pos == pos, lbl) {
+                prefs.ntp_logo_pos = pos;
+                changed = true;
+            }
+        }
+    });
+
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(10.0);
+
+    // 4. Background Image & Placement.
+    ui.label(RichText::new(tr("Image & Background")).strong().size(12.5).color(t.ink()));
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(tr("Choose image...")).clicked() {
+            actions.push(PageAction::OpenBackgroundImagePicker);
+        }
+        if prefs.background_image.is_some() && ui.button(tr("Reset")).clicked() {
+            prefs.background_image = None;
+            state.background_path_input.clear();
+            actions.push(PageAction::Reload);
+            changed = true;
+        }
+    });
+    if prefs.background_image.is_none()
+        && matches!(prefs.bg_fit, BgFit::CardLeft | BgFit::CardRight | BgFit::TopBanner)
+    {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(tr("Pick a background image to see card/banner placement."))
+                .size(11.0)
+                .color(t.warn_color()),
+        );
+    }
+
+    ui.add_space(8.0);
+    micro_label(ui, t, tr("Image style"));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for fit in BgFit::ALL {
+            let lbl = match fit {
+                BgFit::Cover => tr("Full cover"),
+                BgFit::Contain => tr("Contain"),
+                BgFit::CardLeft => tr("Left card"),
+                BgFit::CardRight => tr("Right card"),
+                BgFit::TopBanner => tr("Top banner"),
+            };
+            if seg_chip(ui, t, shape, prefs.bg_fit == fit, lbl) {
+                prefs.bg_fit = fit;
+                changed = true;
+            }
+        }
+    });
+
+    ui.add_space(8.0);
+    micro_label(ui, t, tr("Image anchor"));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for pos in BgPosition::ALL {
+            let lbl = match pos {
+                BgPosition::Center => tr("Center"),
+                BgPosition::Top => tr("Top"),
+                BgPosition::Bottom => tr("Bottom"),
+                BgPosition::Left => tr("Left"),
+                BgPosition::Right => tr("Right"),
+            };
+            if seg_chip(ui, t, shape, prefs.bg_position == pos, lbl) {
+                prefs.bg_position = pos;
+                changed = true;
+            }
+        }
+    });
+
+    ui.add_space(8.0);
+    micro_label(ui, t, tr("Background dim"));
+    if ui
+        .add(
+            egui::Slider::new(&mut prefs.bg_dim, 0.0..=0.85)
+                .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+        )
+        .changed()
+    {
+        changed = true;
+    }
+
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(10.0);
+
+    // 5. Widgets & Order.
+    ui.label(RichText::new(tr("Widgets & Order")).strong().size(12.5).color(t.ink()));
+    ui.add_space(4.0);
+    changed |= ui.checkbox(&mut prefs.ntp_show_theme_strip, tr("Quick theme bar")).changed();
+    changed |= ui.checkbox(&mut prefs.ntp_show_shortcuts, tr("Shortcuts")).changed();
+    changed |= ui.checkbox(&mut prefs.ntp_show_stats, tr("Bold Shield stats")).changed();
+    changed |= ui.checkbox(&mut prefs.ntp_show_hints, tr("Keyboard hints")).changed();
+    changed |= ui
+        .checkbox(&mut prefs.ntp_shortcuts_above_search, tr("Shortcuts above search"))
+        .changed();
+
+    if compact {
+        ui.add_space(10.0);
+        ui.separator();
+        ui.add_space(8.0);
+        micro_label(ui, t, tr("Shape"));
+        ui.add_space(4.0);
+        shape_picker(ui, t, shape, prefs, actions);
+    }
+
+    ui.add_space(12.0);
+    if ui
+        .add(
+            egui::Button::new(RichText::new(tr("Reset layout")).size(12.0).color(t.secondary()))
+                .fill(t.raised())
+                .stroke(Stroke::new(1.0_f32, t.border()))
+                .corner_radius(shape.corner(9)),
+        )
+        .clicked()
+    {
+        prefs.reset_layout();
+        changed = true;
+    }
+
+    if changed {
+        actions.push(PageAction::SavePreferences);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -972,29 +2172,36 @@ fn render_quick_appearance(
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(sw, sw), Sense::click());
             let painter = ui.painter();
             let hovered = resp.hovered();
-            let center = rect.center();
-            if selected {
+            let pop = ui.ctx().animate_bool_with_time(
+                resp.id.with("theme_swatch_pop"),
+                hovered || selected,
+                0.16,
+            );
+            let lift = -2.0 * if hovered { pop } else { 0.0 };
+            let center = rect.center() + egui::vec2(0.0, lift);
+            let rad = sw * 0.5 * (1.0 + 0.14 * pop);
+            if pop > 0.01 {
+                let ring_col = if selected {
+                    t.accent()
+                } else {
+                    mix(Color32::TRANSPARENT, t.strong_border(), pop)
+                };
                 painter.circle_stroke(
                     center,
-                    sw * 0.5 + 2.5,
-                    Stroke::new(1.5_f32, t.accent()),
-                );
-            } else if hovered {
-                painter.circle_stroke(
-                    center,
-                    sw * 0.5 + 2.5,
-                    Stroke::new(1.0_f32, t.strong_border()),
+                    rad + 2.4,
+                    Stroke::new(if selected { 1.6 } else { 1.1 }, ring_col),
                 );
             }
-            painter.circle_filled(center, sw * 0.5, p.bg);
+            painter.circle_filled(center, rad, p.bg);
             painter.circle_stroke(
                 center,
-                sw * 0.5 - 0.5,
+                rad - 0.5,
                 Stroke::new(1.0_f32, p.strong_border),
             );
             // Two-tone signature: theme surface with an accent core.
-            painter.circle_filled(center, sw * 0.27, p.accent);
+            painter.circle_filled(center, rad * 0.54, p.accent);
             if resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(format!("{} — {}", variant.label(), variant.hint()))
                 .clicked()
                 && !selected
@@ -1012,36 +2219,39 @@ fn render_quick_appearance(
             let selected = variant == shape;
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(shape_w, shape_w), Sense::click());
             let hovered = resp.hovered();
+            let anim = ui.ctx().animate_bool_with_time(
+                resp.id.with("shape_btn_anim"),
+                hovered || selected,
+                0.16,
+            );
+            let draw_rect = rect.translate(egui::vec2(0.0, if hovered { -1.8 * anim } else { 0.0 }));
             let painter = ui.painter();
             let fill = if selected {
                 t.accent_soft()
-            } else if hovered {
-                t.hover()
             } else {
-                t.raised()
+                mix(t.raised(), t.hover(), anim)
             };
             let border = if selected {
                 t.accent()
-            } else if hovered {
-                t.strong_border()
             } else {
-                t.border()
+                mix(t.border(), t.strong_border(), anim)
             };
             let radius = match variant {
                 ShapeStyle::Rounded => CornerRadius::same(8),
                 ShapeStyle::Pill => CornerRadius::same(13),
                 ShapeStyle::Sharp => CornerRadius::same(2),
             };
-            painter.rect_filled(rect, radius, fill);
-            painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, border), StrokeKind::Inside);
+            painter.rect_filled(draw_rect, radius, fill);
+            painter.rect_stroke(draw_rect, radius, Stroke::new(1.0_f32, border), StrokeKind::Inside);
             painter.text(
-                rect.center(),
+                draw_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 variant.glyph(),
                 icons::font(12.0),
-                if selected { t.accent() } else { t.secondary() },
+                if selected { t.accent() } else { mix(t.secondary(), t.ink(), anim) },
             );
             if resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(format!("{} shape — {}", variant.label(), variant.hint()))
                 .clicked()
                 && !selected
@@ -1140,31 +2350,43 @@ fn render_shortcut_section(
                     Sense::click(),
                 );
                 let hovered = resp.hovered();
-                // Smooth hover transition: quiet surface + hairline shift (unslop: no jump).
+                // Fluid spring-lift + accent glow + icon pop on hover.
                 let hov = ui.ctx().animate_bool_with_time(
                     resp.id.with("shortcut_hover"),
                     hovered,
-                    0.14,
+                    0.18,
                 );
+                let lift = -4.0 * hov;
+                let draw_rect = rect.translate(egui::vec2(0.0, lift));
                 let bg = mix(t.card(), t.raised(), hov);
-                let border = mix(t.border(), t.strong_border(), hov);
+                let border = mix(t.border(), t.accent(), hov * 0.85);
                 let painter = ui.painter();
-                painter.rect_filled(rect, shape.corner(12), bg);
+                painter.rect_filled(draw_rect, shape.corner(12), bg);
                 painter.rect_stroke(
-                    rect,
+                    draw_rect,
                     shape.corner(12),
-                    Stroke::new(1.0_f32, border),
+                    Stroke::new(1.0 + 0.5 * hov, border),
                     StrokeKind::Inside,
                 );
-                // Icon chip: nested radius (12 - 4 = 8), real site favicon or Lucide fallback.
+                if hov > 0.02 {
+                    let bar_w = (draw_rect.width() - 28.0) * hov;
+                    let bar = Rect::from_center_size(
+                        egui::pos2(draw_rect.center().x, draw_rect.bottom() - 2.0),
+                        egui::vec2(bar_w.max(2.0), 2.0),
+                    );
+                    painter.rect_filled(bar, CornerRadius::same(1), t.accent());
+                }
+                // Icon chip: scales gently on hover.
+                let chip_sz = 32.0 + 3.5 * hov;
                 let chip = Rect::from_center_size(
-                    egui::pos2(rect.center().x, rect.top() + 30.0),
-                    egui::vec2(32.0, 32.0),
+                    egui::pos2(draw_rect.center().x, draw_rect.top() + 30.0),
+                    egui::vec2(chip_sz, chip_sz),
                 );
                 painter.rect_filled(chip, shape.corner(8), mix(t.raised(), t.hover(), hov));
                 let favicon = url_host(url).and_then(|h| favicons.get(&h));
                 if let Some(tex) = favicon {
-                    let icon_rect = Rect::from_center_size(chip.center(), egui::vec2(20.0, 20.0));
+                    let icon_sz = 20.0 + 2.5 * hov;
+                    let icon_rect = Rect::from_center_size(chip.center(), egui::vec2(icon_sz, icon_sz));
                     painter.image(
                         tex.id(),
                         icon_rect,
@@ -1176,7 +2398,7 @@ fn render_shortcut_section(
                         chip.center(),
                         egui::Align2::CENTER_CENTER,
                         shortcut_glyph_for(url),
-                        icons::font(16.0),
+                        icons::font(16.0 + 1.5 * hov),
                         mix(t.secondary(), t.accent(), hov),
                     );
                 }
@@ -1187,13 +2409,17 @@ fn render_shortcut_section(
                     label = url.clone();
                 }
                 painter.text(
-                    egui::pos2(rect.center().x, rect.bottom() - 20.0),
+                    egui::pos2(draw_rect.center().x, draw_rect.bottom() - 20.0),
                     egui::Align2::CENTER_CENTER,
                     label,
                     FontId::proportional(12.0),
                     mix(t.secondary(), t.ink(), hov),
                 );
-                if resp.on_hover_text(url).clicked() {
+                if resp
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(url)
+                    .clicked()
+                {
                     actions.push(PageAction::Navigate(url.clone()));
                 }
                 ui.add_space(gap);
@@ -1869,6 +3095,22 @@ pub fn render_settings(
             ui.add_space(12.0);
             }
 
+            // Customize Interface & New Tab Layout.
+            if section_matches("customize layout toolbar tabs vertical bottom search position width logo image card banner dim widgets تخصيص الواجهة شريط البحث التبويبات الصورة الشعار") {
+            card_frame(ui, t, shape, |ui| {
+                card_title(ui, t, icons::SLIDERS_HORIZONTAL, tr("Customize Interface"));
+                ui.label(
+                    RichText::new(tr("Move the search bar, tabs, logo, and background image to build your own layout."))
+                        .size(11.5)
+                        .color(t.muted()),
+                );
+                ui.add_space(10.0);
+                render_layout_customizer_controls(ui, t, shape, state, prefs, actions, false);
+            });
+
+            ui.add_space(12.0);
+            }
+
             // Network & Security.
             if section_matches("security networking https-only http/3 quic dns-over-https doh cloudflare quad9 google الأمان الشبكة") {
             card_frame(ui, t, shape, |ui| {
@@ -1923,7 +3165,7 @@ pub fn render_settings(
             }
 
             // Shields & Filter lists.
-            if section_matches("bold shield filter lists ads trackers easylist easyprivacy tracking cookies storage fingerprint webrtc cname referrer الدرع التصفية الإعلانات البصمة") {
+            if section_matches("bold shield filter lists ads trackers easylist easyprivacy tracking cookies storage fingerprint webrtc cname referrer youtube sponsor sponsorblock الدرع التصفية الإعلانات البصمة يوتيوب اليوتيوبرز") {
             card_frame(ui, t, shape, |ui| {
                 card_title(ui, t, icons::SHIELD_CHECK, tr("Bold Shield & Filter Lists"));
                 let mut cfg = shield.config();
@@ -1932,6 +3174,16 @@ pub fn render_settings(
                 changed |= ui
                     .checkbox(&mut cfg.block_ads, tr("Block ads & trackers (EasyList + EasyPrivacy)"))
                     .changed();
+                if ui
+                    .checkbox(
+                        &mut prefs.youtube_sponsor_skip,
+                        tr("Skip YouTube creator sponsor segments automatically (SponsorBlock)"),
+                    )
+                    .changed()
+                {
+                    set_sponsor_skip(prefs.youtube_sponsor_skip);
+                    actions.push(PageAction::SavePreferences);
+                }
                 changed |= ui
                     .checkbox(&mut cfg.strip_tracking_params, tr("Strip tracking URL parameters (utm_*, fbclid, gclid)"))
                     .changed();

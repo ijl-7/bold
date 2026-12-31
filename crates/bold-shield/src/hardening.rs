@@ -671,9 +671,16 @@ pub fn hardening_script(seed: u32, options: HardeningOptions) -> Option<String> 
       } catch (e) {}
       define(navProto, 'hardwareConcurrency', coreCount);
       define(navProto, 'deviceMemory', 8);
+      define(navProto, 'globalPrivacyControl', true);
+      define(navProto, 'doNotTrack', '1');
       if (typeof nav.getBattery === 'function' || findProperty(navProto, 'getBattery')) {
         define(navProto, 'getBattery', undefined);
       }
+      ['usb', 'bluetooth', 'serial', 'hid'].forEach(function (hwApi) {
+        if (findProperty(navProto, hwApi) || hwApi in nav) {
+          define(navProto, hwApi, undefined);
+        }
+      });
       if (G.MediaDevices && G.MediaDevices.prototype) {
         patchMethod(G.MediaDevices.prototype, 'enumerateDevices', function () {
           return function () { return Promise.resolve([]); };

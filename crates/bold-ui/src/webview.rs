@@ -305,7 +305,7 @@ fn create_environment(folder: &PathBuf) -> std::result::Result<ICoreWebView2Envi
     // `Edg/` even before per-tab CDP overrides attach.
     let profile = chrome_profile();
     let mut args = format!(
-        "--force-webrtc-ip-handling-policy=default_public_interface_only --user-agent=\"{}\"",
+        "--force-webrtc-ip-handling-policy=default_public_interface_only --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,HighEfficiencyModeAvailable --renderer-process-limit=6 --disable-background-networking --disable-component-update --disable-domain-reliability --js-flags=--max-old-space-size=512 --user-agent=\"{}\"",
         profile.user_agent
     );
     if let Ok(extra) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
@@ -814,7 +814,12 @@ const YOUTUBE_AD_GUARD_JS: &str = r#"(function () {
         }).catch(function () { return ''; });
       };
 
+      var isSponsorSkipEnabled = function () {
+        return (typeof window.__boldSponsorSkip === 'boolean') ? window.__boldSponsorSkip : __BOLD_SPONSOR_SKIP__;
+      };
+
       var loadSponsorSegments = function (vid) {
+        if (!isSponsorSkipEnabled()) return;
         if (!vid || vid === sbVideoId) return;
         sbVideoId = vid;
         sbSegments = [];
@@ -840,6 +845,7 @@ const YOUTUBE_AD_GUARD_JS: &str = r#"(function () {
       };
 
       var checkSponsorSkip = function () {
+        if (document.hidden || !isSponsorSkipEnabled()) return;
         var vid = currentVideoId();
         if (vid && vid !== sbVideoId) loadSponsorSegments(vid);
         if (!sbSegments.length) return;
@@ -870,7 +876,7 @@ const YOUTUBE_AD_GUARD_JS: &str = r#"(function () {
         var vid = currentVideoId();
         if (vid) loadSponsorSegments(vid);
       });
-      setInterval(checkSponsorSkip, 250);
+      setInterval(checkSponsorSkip, 400);
     } catch (e) {}
   } catch (e) {}
 })();"#;
@@ -897,7 +903,12 @@ fn document_start_script(shield: &Shield, url: &Url) -> Option<String> {
     }
     if url.host_str().map(|host| host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtube-nocookie.com" || host.ends_with(".youtube-nocookie.com")).unwrap_or(false) {
         let lang_code = if crate::pages::is_rtl() { "ar" } else { "en" };
-        script.push_str(&YOUTUBE_AD_GUARD_JS.replace("__BOLD_LANG__", lang_code));
+        let sb_flag = if crate::pages::sponsor_skip_enabled() { "true" } else { "false" };
+        script.push_str(
+            &YOUTUBE_AD_GUARD_JS
+                .replace("__BOLD_LANG__", lang_code)
+                .replace("__BOLD_SPONSOR_SKIP__", sb_flag),
+        );
         script.push('\n');
     }
     if script.trim().is_empty() { None } else { Some(script) }
@@ -1075,8 +1086,32 @@ impl WebEngine {
         for (id, view) in self.views.iter_mut() {
             let show = Some(*id) == active_tab;
             unsafe {
-                if show { if view.bounds != bounds { let _ = view.controller.SetBounds(bounds); view.bounds = bounds; } if !view.visible { let _ = view.controller.SetIsVisible(true); view.visible = true; } let _ = view.controller.SetZoomFactor(1.0); }
-                else if view.visible { let _ = view.controller.SetIsVisible(false); view.visible = false; }
+                if show {
+                    if view.bounds != bounds {
+                        let _ = view.controller.SetBounds(bounds);
+                        view.bounds = bounds;
+                    }
+                    if !view.visible {
+                        let _ = view.controller.SetIsVisible(true);
+                        view.visible = true;
+                        // Restore normal memory target when tab becomes active.
+                        if let Ok(wv19) = view.webview.cast::<ICoreWebView2_19>() {
+                            let _ = wv19.SetMemoryUsageTargetLevel(
+                                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+                            );
+                        }
+                    }
+                } else if view.visible {
+                    let _ = view.controller.SetIsVisible(false);
+                    view.visible = false;
+                    // Ask Chromium to release unused memory on hidden background tabs
+                    // without breaking background audio playback.
+                    if let Ok(wv19) = view.webview.cast::<ICoreWebView2_19>() {
+                        let _ = wv19.SetMemoryUsageTargetLevel(
+                            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+                        );
+                    }
+                }
             }
         }
     }
@@ -1296,6 +1331,7 @@ impl WebEngine {
             // Disable WebView2's built-in Microsoft Edge DevTools window so F12
             // and Inspect always open Bold's own native DevTools panel.
             let _ = settings.SetAreDevToolsEnabled(false);
+            let _ = settings.SetAreHostObjectsAllowed(false);
             let _ = settings.SetAreDefaultContextMenusEnabled(true);
             let _ = settings.SetIsStatusBarEnabled(true); let _ = settings.SetIsZoomControlEnabled(true);
             let _ = settings.SetAreDefaultScriptDialogsEnabled(true); let _ = settings.SetIsBuiltInErrorPageEnabled(true);
@@ -1348,10 +1384,35 @@ impl WebEngine {
                         if args.Uri(&mut p).is_ok() {
                             let url = take_pwstr(p);
                             if let Ok(parsed) = Url::parse(&url) {
+                                // SECURITY: Block dangerous OS/protocol handlers (file://, ms-msdt:,
+                                // search-ms:, shell:, ms-appinstaller:, edge://, etc.) from web pages.
+                                let scheme = parsed.scheme();
+                                let allowed_scheme = matches!(
+                                    scheme,
+                                    "http" | "https" | "about" | "blob" | "data" | "bold" | "mailto" | "chrome-extension"
+                                );
+                                if !allowed_scheme {
+                                    let _ = args.SetCancel(true);
+                                    return Ok(());
+                                }
                                 if let PhishingVerdict::Blocked { reason } = phishing.check_url(&parsed) {
                                     let _ = args.SetCancel(true);
                                     let _ = tx.send(WebEvent::PhishingBlocked { tab_id, url, reason });
                                     return Ok(());
+                                }
+                                // PRIVACY: Strip tracking query parameters (utm_*, fbclid, gclid, etc.)
+                                // on top-level http/https navigations before the server ever sees them.
+                                if matches!(scheme, "http" | "https") && shield.config().enabled && shield.config().strip_tracking_params {
+                                    let cleaned = bold_shield::strip_tracking_params(&parsed);
+                                    if !cleaned.removed.is_empty() {
+                                        let clean_str = cleaned.url.to_string();
+                                        if clean_str != url {
+                                            let _ = args.SetCancel(true);
+                                            let wide = CoTaskMemPWSTR::from(clean_str.as_str());
+                                            let _ = wv.Navigate(*wide.as_ref().as_pcwstr());
+                                            return Ok(());
+                                        }
+                                    }
                                 }
                                 if let Ok(mut cur) = last_url.lock() { *cur = url.clone(); }
                                 register_page_script(&wv, &shield, &parsed, &script_ids, &doc_start_url);
@@ -1359,6 +1420,49 @@ impl WebEngine {
                                 *cur = url.clone();
                             }
                             let _ = tx.send(WebEvent::NavigationStarting { tab_id, url });
+                        }
+                    }
+                    Ok(())
+                })), &mut token);
+            }
+            {
+                // PRIVACY & SECURITY: Intercept site permission requests.
+                // 1) Deny ALL permissions on insecure non-HTTPS origins (except localhost).
+                // 2) Auto-deny silent fingerprinting/exfiltration permissions (Clipboard Read,
+                //    Sensors, Local Fonts, File Read/Write, Auto-Downloads, Window Management).
+                let _ = webview.add_PermissionRequested(&PermissionRequestedEventHandler::create(Box::new(move |_sender, args| {
+                    let Some(args) = args else { return Ok(()); };
+                    let mut uri_p = PWSTR::null();
+                    let origin = if args.Uri(&mut uri_p).is_ok() {
+                        take_pwstr(uri_p)
+                    } else {
+                        String::new()
+                    };
+                    let secure_origin = Url::parse(&origin)
+                        .ok()
+                        .map(|u| {
+                            u.scheme() == "https"
+                                || (u.scheme() == "http"
+                                    && matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "::1")))
+                        })
+                        .unwrap_or(false);
+                    if !secure_origin {
+                        let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
+                        return Ok(());
+                    }
+                    let mut kind = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+                    if args.PermissionKind(&mut kind).is_ok() {
+                        let deny = matches!(
+                            kind,
+                            COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ
+                                | COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS
+                                | COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS
+                                | COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE
+                                | COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS
+                                | COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT
+                        );
+                        if deny {
+                            let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
                         }
                     }
                     Ok(())
@@ -1672,15 +1776,26 @@ impl WebEngine {
             {
                 let tx = tx.clone();
                 let shield = Arc::clone(&self.shield);
+                let phishing = Arc::clone(&self.phishing);
                 let last_url = Arc::clone(&last_url);
                 let _ = webview.add_NewWindowRequested(&NewWindowRequestedEventHandler::create(Box::new(move |_sender, args| {
                     if let Some(args) = args {
                         let mut p = PWSTR::null();
                         let mut url = String::new();
                         if args.Uri(&mut p).is_ok() { url = take_pwstr(p); }
+                        let mut user_initiated = BOOL(1);
+                        let _ = args.IsUserInitiated(&mut user_initiated);
                         let _ = args.SetHandled(true);
+                        // Block unsolicited background pop-unders not triggered by a user click.
+                        if !user_initiated.as_bool() {
+                            return Ok(());
+                        }
                         if let Ok(parsed) = Url::parse(&url) {
                             if matches!(parsed.scheme(), "http" | "https") {
+                                if let PhishingVerdict::Blocked { reason } = phishing.check_url(&parsed) {
+                                    let _ = tx.send(WebEvent::PhishingBlocked { tab_id, url, reason });
+                                    return Ok(());
+                                }
                                 // Block ad/pop-under redirects triggered on download clicks.
                                 let source = last_url
                                     .lock()
@@ -1711,7 +1826,51 @@ impl WebEngine {
             { let tx = tx.clone(); let _ = controller.add_AcceleratorKeyPressed(&AcceleratorKeyPressedEventHandler::create(Box::new(move |_sender, args| { if let Some(args) = args { let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN; let is_down = args.KeyEventKind(&mut kind).is_ok() && matches!(kind, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN | COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN); if is_down { let mut vk = 0u32; if args.VirtualKey(&mut vk).is_ok() { let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0; let shift = GetKeyState(VK_SHIFT.0 as i32) < 0; let alt = GetKeyState(VK_MENU.0 as i32) < 0; if let Some(probe) = shortcut_for(vk, ctrl, shift, alt) { if let Some(shortcut) = probe.action() { let _ = args.SetHandled(true); let _ = tx.send(WebEvent::Shortcut { tab_id, shortcut }); } } } } } Ok(()) })), &mut token); }
             let _ = webview.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL).map_err(Webview2Error::WindowsError);
             let tx = tx.clone(); let shield = Arc::clone(&self.shield); let env = self.environment.clone(); let last_url = Arc::clone(&last_url);
-            let _ = webview.add_WebResourceRequested(&WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| { let Some(args) = args else { return Ok(()) }; let Ok(request) = args.Request() else { return Ok(()); }; let mut p = PWSTR::null(); if request.Uri(&mut p).is_err() { return Ok(()); } let uri = take_pwstr(p); let Ok(url) = Url::parse(&uri) else { return Ok(()); }; if !matches!(url.scheme(), "http" | "https") { return Ok(()); }; let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL; let _ = args.ResourceContext(&mut context); let rtype = resource_type_for(context); let source = last_url.lock().ok().and_then(|u| Url::parse(&u).ok()).unwrap_or_else(|| url.clone()); let decision = shield.evaluate(&ShieldRequest::get(url, source, rtype)); if decision.is_blocked() { if let Ok(response) = env.CreateWebResourceResponse(None::<&IStream>, 403, w!("Blocked by Bold Shield"), w!("Content-Type: text/plain")) { let _ = args.SetResponse(&response); } let _ = tx.send(WebEvent::ShieldBlocked { tab_id, url: uri, resource: rtype.label() }); } Ok(()) })), &mut token);
+            let _ = webview.add_WebResourceRequested(&WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
+                let Some(args) = args else { return Ok(()) };
+                let Ok(request) = args.Request() else { return Ok(()); };
+                let mut p = PWSTR::null();
+                if request.Uri(&mut p).is_err() { return Ok(()); }
+                let uri = take_pwstr(p);
+                let Ok(url) = Url::parse(&uri) else { return Ok(()); };
+                if !matches!(url.scheme(), "http" | "https") { return Ok(()); };
+                let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+                let _ = args.ResourceContext(&mut context);
+                let rtype = resource_type_for(context);
+                let source = last_url.lock().ok().and_then(|u| Url::parse(&u).ok()).unwrap_or_else(|| url.clone());
+                let decision = shield.evaluate(&ShieldRequest::get(url.clone(), source.clone(), rtype));
+                if decision.is_blocked() {
+                    if let Ok(response) = env.CreateWebResourceResponse(None::<&IStream>, 403, w!("Blocked by Bold Shield"), w!("Content-Type: text/plain")) {
+                        let _ = args.SetResponse(&response);
+                    }
+                    let _ = tx.send(WebEvent::ShieldBlocked { tab_id, url: uri, resource: rtype.label() });
+                    return Ok(());
+                }
+                // PRIVACY: Inject Global Privacy Control (Sec-GPC: 1) & DNT: 1,
+                // strip Chrome/Edge experiment tracking header (X-Client-Data),
+                // and enforce Bold Shield's Referrer Policy on cross-origin requests.
+                if shield.config().enabled {
+                    if let Ok(headers) = request.Headers() {
+                        let _ = headers.SetHeader(w!("Sec-GPC"), w!("1"));
+                        let _ = headers.SetHeader(w!("DNT"), w!("1"));
+                        let _ = headers.RemoveHeader(w!("X-Client-Data"));
+                        let cross_origin = source.origin() != url.origin();
+                        if cross_origin {
+                            match shield.config().referrer {
+                                bold_shield::ReferrerPolicy::Off | bold_shield::ReferrerPolicy::Strict => {
+                                    let _ = headers.RemoveHeader(w!("Referer"));
+                                }
+                                bold_shield::ReferrerPolicy::OriginOnly => {
+                                    let orig = format!("{}/", source.origin().ascii_serialization());
+                                    let wide = CoTaskMemPWSTR::from(orig.as_str());
+                                    let _ = headers.SetHeader(w!("Referer"), *wide.as_ref().as_pcwstr());
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })), &mut token);
         }
         Ok(hardening_ids)
     }
@@ -1822,6 +1981,23 @@ impl WebEngine {
             "window.__boldLang = 'ar';"
         } else {
             "window.__boldLang = 'en';"
+        };
+        let wide = CoTaskMemPWSTR::from(js);
+        for view in self.views.values() {
+            unsafe {
+                let _ = view.webview.ExecuteScript(
+                    *wide.as_ref().as_pcwstr(),
+                    &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))),
+                );
+            }
+        }
+    }
+    /// Enables or disables YouTube SponsorBlock auto-skip live on all open tabs.
+    pub fn set_sponsor_skip(&self, enabled: bool) {
+        let js = if enabled {
+            "window.__boldSponsorSkip = true;"
+        } else {
+            "window.__boldSponsorSkip = false;"
         };
         let wide = CoTaskMemPWSTR::from(js);
         for view in self.views.values() {

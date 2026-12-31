@@ -476,25 +476,68 @@ fn explicit_scheme(input: &str) -> Option<(&str, &str)> {
     }
 }
 
+/// Returns `true` for loopback, `localhost`, `.local`, and private LAN hosts
+/// that normally serve plain HTTP and must not be force-upgraded to HTTPS.
+pub fn is_local_host(raw_host: &str) -> bool {
+    let trimmed = raw_host.trim().trim_end_matches('.');
+    let unwrapped = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    let host = unwrapped.to_ascii_lowercase();
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host == "0.0.0.0"
+    {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+            }
+            std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
+        };
+    }
+    false
+}
+
+/// Extracts the bare host portion from a scheme-less input like `localhost:3000/app`
+/// or `[::1]:8080`.
+fn bare_host_of(input: &str) -> &str {
+    let authority = input.split(['/', '?', '#']).next().unwrap_or(input);
+    if authority.starts_with('[') {
+        if let Some(end) = authority.find(']') {
+            return &authority[..=end];
+        }
+    }
+    authority.split(':').next().unwrap_or(authority)
+}
+
 /// Builds the URL string to parse, normalising scheme-less input to `https://`
-/// and expanding scheme-prefixed input such as `http:example.com`.
+/// (or `http://` for local/LAN hosts) and expanding scheme-prefixed input such
+/// as `http:example.com`.
 fn candidate_for(input: &str) -> String {
     let trimmed = input.trim();
     if trimmed.contains("://") {
         return trimmed.to_string();
     }
     if let Some(rest) = trimmed.strip_prefix("//") {
-        return format!("https://{rest}");
+        let scheme = if is_local_host(bare_host_of(rest)) { "http" } else { "https" };
+        return format!("{scheme}://{rest}");
     }
     if let Some((scheme, rest)) = explicit_scheme(trimmed) {
         let rest = rest.trim_start_matches('/');
         return format!("{}://{rest}", scheme.to_ascii_lowercase());
     }
-    format!("https://{trimmed}")
+    let scheme = if is_local_host(bare_host_of(trimmed)) { "http" } else { "https" };
+    format!("{scheme}://{trimmed}")
 }
 
-/// Upgrades any HTTP URL to HTTPS, adds `https://` to a bare host, and rejects
-/// every non-web scheme. This is the enforcement point for HTTPS-Only mode.
+/// Upgrades any public HTTP URL to HTTPS, adds `https://` to a bare public host,
+/// preserves `http://` for `localhost` / loopback / private LAN addresses, and
+/// rejects every non-web scheme.
 pub fn upgrade_url(input: &str) -> Result<Url, NetError> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -502,8 +545,10 @@ pub fn upgrade_url(input: &str) -> Result<Url, NetError> {
     }
     let candidate = candidate_for(trimmed);
     let mut url = Url::parse(&candidate).map_err(|err| NetError::InvalidUrl(err.to_string()))?;
+    let local = url.host_str().map(is_local_host).unwrap_or(false);
     match url.scheme() {
         "https" => {}
+        "http" if local => {}
         "http" => {
             url.set_scheme("https")
                 .map_err(|_| NetError::InvalidUrl("could not upgrade scheme".to_string()))?;
@@ -550,6 +595,16 @@ mod tests {
     fn upgrades_http_and_removes_default_port() {
         let url = upgrade_url("http://example.com:80/path?q=1#part").unwrap();
         assert_eq!(url.as_str(), "https://example.com/path?q=1#part");
+    }
+
+    #[test]
+    fn keeps_http_for_localhost_and_lan_hosts() {
+        assert_eq!(normalize_url("localhost:3000", true).unwrap().as_str(), "http://localhost:3000/");
+        assert_eq!(normalize_url("http://localhost:8080/api", true).unwrap().as_str(), "http://localhost:8080/api");
+        assert_eq!(normalize_url("127.0.0.1:5173", true).unwrap().as_str(), "http://127.0.0.1:5173/");
+        assert_eq!(normalize_url("192.168.1.1", true).unwrap().as_str(), "http://192.168.1.1/");
+        assert_eq!(normalize_url("[::1]:3000", true).unwrap().as_str(), "http://[::1]:3000/");
+        assert_eq!(normalize_url("https://localhost:3000", true).unwrap().as_str(), "https://localhost:3000/");
     }
 
     #[test]

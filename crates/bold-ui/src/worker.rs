@@ -814,6 +814,7 @@ impl BrowserWorker {
                                 .iter()
                                 .map(|b| format!("{b:02x}"))
                                 .collect::<String>();
+                            write_motw_zone_identifier(&dest_path);
                             let _ = store.update_download_progress(record.id, total, Some(total));
                             let _ = store.finish_download(record.id, total, &sha_hex, unix_now());
                             let _ = tx.send(WorkerEvent::DownloadFinished {
@@ -951,6 +952,8 @@ impl BrowserWorker {
                     }
                     Ok(None) => {
                         let _ = file.flush().await;
+                        drop(file);
+                        write_motw_zone_identifier(&dest_path);
                         let digest = hasher.finalize();
                         let sha_hex = digest
                             .iter()
@@ -1658,6 +1661,23 @@ fn unpack_crx_or_zip(bytes: &[u8], dest: &PathBuf) -> Result<String, String> {
         }
     }
     Err("Extension archive does not contain manifest.json.".to_string())
+}
+
+/// Tags a downloaded file with Windows Mark-of-the-Web (`Zone.Identifier` ADS,
+/// `ZoneId=3` Internet Zone) so Windows Defender SmartScreen inspects untrusted
+/// downloaded executables before launch.
+fn write_motw_zone_identifier(path: &std::path::Path) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(s) = path.to_str() {
+            let ads = format!("{s}:Zone.Identifier");
+            let _ = std::fs::write(ads, "[ZoneTransfer]\r\nZoneId=3\r\n");
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+    }
 }
 
 /// Sanitizes a downloaded filename to prevent path traversal and invalid Windows names.

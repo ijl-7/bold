@@ -129,6 +129,7 @@ pub fn resolve_omnibox_input(input: &str, engine: &SearchEngine, https_only: boo
     let looks_like_url = !trimmed.contains(' ')
         && (trimmed.contains("://")
             || trimmed.starts_with("localhost")
+            || trimmed.starts_with("[::1]")
             || (trimmed.contains('.')
                 && !trimmed.starts_with('.')
                 && !trimmed.ends_with('.')));
@@ -181,6 +182,290 @@ impl Language {
     }
 }
 
+/// Where the main address/search toolbar sits in the browser window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolbarPosition {
+    #[default]
+    Top,
+    Bottom,
+}
+
+impl ToolbarPosition {
+    pub const ALL: [Self; 2] = [Self::Top, Self::Bottom];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "bottom" => Self::Bottom,
+            _ => Self::Top,
+        }
+    }
+}
+
+/// Where the tab strip sits in the browser window (horizontal or vertical sidebar).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TabsPosition {
+    #[default]
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl TabsPosition {
+    pub const ALL: [Self; 4] = [Self::Top, Self::Bottom, Self::Left, Self::Right];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "bottom" => Self::Bottom,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            _ => Self::Top,
+        }
+    }
+
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
+/// Spacing density for browser chrome (tab bar and toolbar).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolbarDensity {
+    Compact,
+    #[default]
+    Comfortable,
+    Spacious,
+}
+
+impl ToolbarDensity {
+    pub const ALL: [Self; 3] = [Self::Compact, Self::Comfortable, Self::Spacious];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Comfortable => "comfortable",
+            Self::Spacious => "spacious",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "compact" => Self::Compact,
+            "spacious" => Self::Spacious,
+            _ => Self::Comfortable,
+        }
+    }
+
+    pub fn tab_bar_height(self) -> f32 {
+        match self {
+            Self::Compact => 36.0,
+            Self::Comfortable => 42.0,
+            Self::Spacious => 48.0,
+        }
+    }
+
+    pub fn toolbar_height(self) -> f32 {
+        match self {
+            Self::Compact => 42.0,
+            Self::Comfortable => 48.0,
+            Self::Spacious => 56.0,
+        }
+    }
+}
+
+/// Vertical placement of the New Tab search box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NtpSearchPosition {
+    Top,
+    #[default]
+    Center,
+    Bottom,
+}
+
+impl NtpSearchPosition {
+    pub const ALL: [Self; 3] = [Self::Top, Self::Center, Self::Bottom];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Center => "center",
+            Self::Bottom => "bottom",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "top" => Self::Top,
+            "bottom" => Self::Bottom,
+            _ => Self::Center,
+        }
+    }
+}
+
+/// Horizontal alignment of New Tab content (logo, search bar, widgets).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NtpAlignment {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+impl NtpAlignment {
+    pub const ALL: [Self; 3] = [Self::Left, Self::Center, Self::Right];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Center => "center",
+            Self::Right => "right",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "left" => Self::Left,
+            "right" => Self::Right,
+            _ => Self::Center,
+        }
+    }
+}
+
+/// Where the Bold emblem/logo appears on the New Tab page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NtpLogoPosition {
+    #[default]
+    AboveSearch,
+    TopLeft,
+    TopRight,
+    Hidden,
+}
+
+impl NtpLogoPosition {
+    pub const ALL: [Self; 4] = [Self::AboveSearch, Self::TopLeft, Self::TopRight, Self::Hidden];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AboveSearch => "above",
+            Self::TopLeft => "top_left",
+            Self::TopRight => "top_right",
+            Self::Hidden => "hidden",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "top_left" => Self::TopLeft,
+            "top_right" => Self::TopRight,
+            "hidden" => Self::Hidden,
+            _ => Self::AboveSearch,
+        }
+    }
+}
+
+/// How the New Tab background image is displayed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BgFit {
+    #[default]
+    Cover,
+    Contain,
+    CardLeft,
+    CardRight,
+    TopBanner,
+}
+
+impl BgFit {
+    pub const ALL: [Self; 5] = [
+        Self::Cover,
+        Self::Contain,
+        Self::CardLeft,
+        Self::CardRight,
+        Self::TopBanner,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cover => "cover",
+            Self::Contain => "contain",
+            Self::CardLeft => "card_left",
+            Self::CardRight => "card_right",
+            Self::TopBanner => "top_banner",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "contain" => Self::Contain,
+            "card_left" => Self::CardLeft,
+            "card_right" => Self::CardRight,
+            "top_banner" => Self::TopBanner,
+            _ => Self::Cover,
+        }
+    }
+}
+
+/// Focal anchor point for the New Tab background image.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BgPosition {
+    #[default]
+    Center,
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl BgPosition {
+    pub const ALL: [Self; 5] = [Self::Center, Self::Top, Self::Bottom, Self::Left, Self::Right];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Center => "center",
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "top" => Self::Top,
+            "bottom" => Self::Bottom,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            _ => Self::Center,
+        }
+    }
+
+    /// Returns `(fx, fy)` in `0.0..=1.0` indicating the focal anchor.
+    pub fn focal(self) -> (f32, f32) {
+        match self {
+            Self::Center => (0.5, 0.5),
+            Self::Top => (0.5, 0.0),
+            Self::Bottom => (0.5, 1.0),
+            Self::Left => (0.0, 0.5),
+            Self::Right => (1.0, 0.5),
+        }
+    }
+}
+
 /// Persistent browser preferences mirrored into `bold-storage` settings.
 #[derive(Clone, Debug)]
 pub struct BrowserPreferences {
@@ -201,6 +486,29 @@ pub struct BrowserPreferences {
     pub update_repo: String,
     /// Check GitHub Releases automatically on startup and periodically.
     pub auto_update: bool,
+    // --- Interface & New Tab layout customization ---
+    pub toolbar_position: ToolbarPosition,
+    pub tabs_position: TabsPosition,
+    pub toolbar_density: ToolbarDensity,
+    pub ntp_search_pos: NtpSearchPosition,
+    pub ntp_align: NtpAlignment,
+    pub ntp_search_width: f32,
+    pub ntp_logo_pos: NtpLogoPosition,
+    pub bg_fit: BgFit,
+    pub bg_position: BgPosition,
+    pub bg_dim: f32,
+    pub ntp_show_theme_strip: bool,
+    pub ntp_show_shortcuts: bool,
+    pub ntp_show_stats: bool,
+    pub ntp_show_hints: bool,
+    pub ntp_shortcuts_above_search: bool,
+    /// When true, the New Tab search box is freely positioned by dragging at
+    /// normalized viewport coordinates `(ntp_search_x, ntp_search_y)`.
+    pub ntp_search_free_pos: bool,
+    pub ntp_search_x: f32,
+    pub ntp_search_y: f32,
+    /// Auto-skip in-video YouTube creator sponsor reads via SponsorBlock.
+    pub youtube_sponsor_skip: bool,
 }
 
 /// Discord community invite shown in Settings → About.
@@ -226,7 +534,51 @@ impl Default for BrowserPreferences {
                 .unwrap_or("ijl-7/bold")
                 .to_string(),
             auto_update: true,
+            toolbar_position: ToolbarPosition::Top,
+            tabs_position: TabsPosition::Top,
+            toolbar_density: ToolbarDensity::Comfortable,
+            ntp_search_pos: NtpSearchPosition::Center,
+            ntp_align: NtpAlignment::Center,
+            ntp_search_width: 620.0,
+            ntp_logo_pos: NtpLogoPosition::AboveSearch,
+            bg_fit: BgFit::Cover,
+            bg_position: BgPosition::Center,
+            bg_dim: 0.38,
+            ntp_show_theme_strip: true,
+            ntp_show_shortcuts: true,
+            ntp_show_stats: true,
+            ntp_show_hints: true,
+            ntp_shortcuts_above_search: false,
+            ntp_search_free_pos: false,
+            ntp_search_x: 0.50,
+            ntp_search_y: 0.42,
+            youtube_sponsor_skip: true,
         }
+    }
+}
+
+impl BrowserPreferences {
+    /// Resets only layout and New Tab customization fields back to Bold defaults.
+    pub fn reset_layout(&mut self) {
+        let d = Self::default();
+        self.toolbar_position = d.toolbar_position;
+        self.tabs_position = d.tabs_position;
+        self.toolbar_density = d.toolbar_density;
+        self.ntp_search_pos = d.ntp_search_pos;
+        self.ntp_align = d.ntp_align;
+        self.ntp_search_width = d.ntp_search_width;
+        self.ntp_logo_pos = d.ntp_logo_pos;
+        self.bg_fit = d.bg_fit;
+        self.bg_position = d.bg_position;
+        self.bg_dim = d.bg_dim;
+        self.ntp_show_theme_strip = d.ntp_show_theme_strip;
+        self.ntp_show_shortcuts = d.ntp_show_shortcuts;
+        self.ntp_show_stats = d.ntp_show_stats;
+        self.ntp_show_hints = d.ntp_show_hints;
+        self.ntp_shortcuts_above_search = d.ntp_shortcuts_above_search;
+        self.ntp_search_free_pos = d.ntp_search_free_pos;
+        self.ntp_search_x = d.ntp_search_x;
+        self.ntp_search_y = d.ntp_search_y;
     }
 }
 
@@ -429,5 +781,33 @@ mod tests {
         assert!(Language::Arabic.rtl());
         assert!(!Language::English.rtl());
         assert_eq!(Language::ALL.len(), 2);
+    }
+
+    #[test]
+    fn layout_customization_enums_round_trip() {
+        for v in ToolbarPosition::ALL {
+            assert_eq!(ToolbarPosition::parse(v.as_str()), v);
+        }
+        for v in TabsPosition::ALL {
+            assert_eq!(TabsPosition::parse(v.as_str()), v);
+        }
+        for v in ToolbarDensity::ALL {
+            assert_eq!(ToolbarDensity::parse(v.as_str()), v);
+        }
+        for v in NtpSearchPosition::ALL {
+            assert_eq!(NtpSearchPosition::parse(v.as_str()), v);
+        }
+        for v in NtpAlignment::ALL {
+            assert_eq!(NtpAlignment::parse(v.as_str()), v);
+        }
+        for v in NtpLogoPosition::ALL {
+            assert_eq!(NtpLogoPosition::parse(v.as_str()), v);
+        }
+        for v in BgFit::ALL {
+            assert_eq!(BgFit::parse(v.as_str()), v);
+        }
+        for v in BgPosition::ALL {
+            assert_eq!(BgPosition::parse(v.as_str()), v);
+        }
     }
 }
