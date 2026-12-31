@@ -1,8 +1,11 @@
 //! Local per-user password manager vault for Bold.
 //!
-//! Credentials are stored in `bold-storage` settings encrypted with Windows
-//! DPAPI (`CryptProtectData` / `CryptUnprotectData`), so secrets are tied to
-//! the current Windows user account and never written in plaintext.
+//! - On Windows: credentials are encrypted with Windows DPAPI
+//!   (`CryptProtectData` / `CryptUnprotectData`, format `dpapi:<hex>`).
+//! - On macOS & Linux: credentials are encrypted with XChaCha20-Poly1305
+//!   (format `v2:<nonce_hex>:<ciphertext_hex>`) using a 256-bit master key
+//!   stored in the OS keychain (`keyring`). If the OS keychain is unavailable,
+//!   saving is refused — credentials are never stored in plaintext.
 
 use std::collections::HashSet;
 
@@ -302,20 +305,120 @@ fn unprotect_string(encoded: &str) -> Option<String> {
     }
 }
 
+/// Encrypts `plain` with XChaCha20-Poly1305 using a 32-byte master key and a
+/// fresh 24-byte random nonce (`v2:<nonce_hex>:<ciphertext_hex>`).
+pub fn encrypt_v2(key: &[u8; 32], plain: &str) -> Option<String> {
+    use chacha20poly1305::aead::{Aead, KeyInit};
+    use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+    use rand::RngCore;
+
+    let cipher = XChaCha20Poly1305::new(key.into());
+    let mut nonce_bytes = [0u8; 24];
+    rand::rngs::OsRng.fill_bytes(&mut nonce_bytes);
+    let nonce = XNonce::from_slice(&nonce_bytes);
+    let mut pt = plain.as_bytes().to_vec();
+    let ct = cipher.encrypt(nonce, pt.as_ref()).ok();
+    zeroize_bytes(&mut pt);
+    let ct = ct?;
+    Some(format!("v2:{}:{}", hex_encode(&nonce_bytes), hex_encode(&ct)))
+}
+
+/// Decrypts a `v2:<nonce_hex>:<ciphertext_hex>` XChaCha20-Poly1305 payload.
+pub fn decrypt_v2(key: &[u8; 32], encoded: &str) -> Option<String> {
+    use chacha20poly1305::aead::{Aead, KeyInit};
+    use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+
+    let rest = encoded.strip_prefix("v2:")?;
+    let (nonce_hex, ct_hex) = rest.split_once(':')?;
+    let nonce_vec = hex_decode(nonce_hex)?;
+    if nonce_vec.len() != 24 {
+        return None;
+    }
+    let ct = hex_decode(ct_hex)?;
+    let cipher = XChaCha20Poly1305::new(key.into());
+    let mut pt = cipher.decrypt(XNonce::from_slice(&nonce_vec), ct.as_ref()).ok()?;
+    let out = String::from_utf8(pt.clone()).ok();
+    zeroize_bytes(&mut pt);
+    out
+}
+
+#[cfg(not(target_os = "windows"))]
+fn os_keychain_master_key(create_if_missing: bool) -> Option<[u8; 32]> {
+    use rand::RngCore;
+
+    let entry = keyring::Entry::new("bold-browser", "vault-master-key").ok()?;
+    match entry.get_password() {
+        Ok(hex) => {
+            let bytes = hex_decode(&hex)?;
+            if bytes.len() == 32 {
+                let mut key = [0u8; 32];
+                key.copy_from_slice(&bytes);
+                return Some(key);
+            }
+            None
+        }
+        Err(keyring::Error::NoEntry) if create_if_missing => {
+            let mut key = [0u8; 32];
+            rand::rngs::OsRng.fill_bytes(&mut key);
+            let mut encoded = hex_encode(&key);
+            let res = entry.set_password(&encoded);
+            // SAFETY: overwrite temporary hex representation.
+            unsafe { zeroize_bytes(encoded.as_bytes_mut()); }
+            if res.is_ok() {
+                Some(key)
+            } else {
+                zeroize_bytes(&mut key);
+                None
+            }
+        }
+        // Fail closed: if keychain is locked, denied, or unavailable, refuse.
+        Err(_) => None,
+    }
+}
+
 #[cfg(not(target_os = "windows"))]
 fn protect_string(plain: &str) -> Option<String> {
-    Some(format!("plain:{}", hex_encode(plain.as_bytes())))
+    let mut key = os_keychain_master_key(true)?;
+    let out = encrypt_v2(&key, plain);
+    zeroize_bytes(&mut key);
+    out
 }
 
 #[cfg(not(target_os = "windows"))]
 fn unprotect_string(encoded: &str) -> Option<String> {
-    let hex = encoded.strip_prefix("plain:")?;
-    String::from_utf8(hex_decode(hex)?).ok()
+    if !encoded.starts_with("v2:") {
+        return None;
+    }
+    let mut key = os_keychain_master_key(false)?;
+    let out = decrypt_v2(&key, encoded);
+    zeroize_bytes(&mut key);
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v2_xchacha20_roundtrip_ciphertext_differs_and_tamper_fails() {
+        let key = [0x5Au8; 32];
+        let wrong_key = [0xA5u8; 32];
+        let secret = "super-secret-password-123!";
+
+        let enc1 = encrypt_v2(&key, secret).expect("encrypt v2");
+        let enc2 = encrypt_v2(&key, secret).expect("encrypt v2 again");
+        assert!(enc1.starts_with("v2:"));
+        assert!(!enc1.contains(secret));
+        assert_ne!(enc1, enc2, "fresh random nonces must produce distinct ciphertexts");
+        assert_eq!(decrypt_v2(&key, &enc1).as_deref(), Some(secret));
+        assert!(decrypt_v2(&wrong_key, &enc1).is_none());
+
+        // Tamper with the ciphertext -> authentication tag must fail.
+        let mut tampered = enc1.clone();
+        let last = tampered.pop().unwrap();
+        tampered.push(if last == '0' { '1' } else { '0' });
+        assert!(decrypt_v2(&key, &tampered).is_none());
+    }
 
     #[test]
     fn dpapi_roundtrip_and_vault_ops() {
@@ -327,8 +430,12 @@ mod tests {
         vault.add_never("blocked.example", &store);
         assert!(vault.is_never("www.blocked.example"));
 
-        let enc = protect_string("hello-bold").unwrap();
-        assert_ne!(enc, "hello-bold");
-        assert_eq!(unprotect_string(&enc).as_deref(), Some("hello-bold"));
+        #[cfg(target_os = "windows")]
+        {
+            let enc = protect_string("hello-bold").unwrap();
+            assert!(enc.starts_with("dpapi:"));
+            assert_ne!(enc, "hello-bold");
+            assert_eq!(unprotect_string(&enc).as_deref(), Some("hello-bold"));
+        }
     }
 }
