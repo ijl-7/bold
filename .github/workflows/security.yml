@@ -10,6 +10,10 @@ on:
     - cron: "0 3 * * 0"
   workflow_dispatch:
 
+permissions:
+  contents: read
+  checks: write
+
 env:
   RUSTFLAGS: "--cfg reqwest_unstable"
 

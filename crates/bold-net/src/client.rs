@@ -269,15 +269,13 @@ impl NetworkClient {
 
         if request.http3 == Http3Policy::Prefer {
             if let Some(client) = self.inner.http3.as_ref() {
-                if let Ok(response) = tokio::time::timeout(
+                if let Ok(Ok(response)) = tokio::time::timeout(
                     timeout,
                     self.send_buffered(client, &request, true),
                 )
                 .await
                 {
-                    if let Ok(response) = response {
-                        return Ok(response);
-                    }
+                    return Ok(response);
                 }
             }
         }

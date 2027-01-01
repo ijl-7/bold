@@ -8,7 +8,7 @@
 #endif
 
 #define MyAppName "Bold"
-#define MyAppVersion "0.3.3"
+#define MyAppVersion "0.3.4"
 #define MyAppPublisher "Bold"
 #define MyAppExeName "bold-browser.exe"
 #define MyAppIcon "bold.ico"
