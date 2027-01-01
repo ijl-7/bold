@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      resign_tag:
+        description: "Optional existing release tag (e.g. v0.3.2) to re-generate & sign SHA256SUMS.txt without rebuilding"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -17,6 +22,7 @@ env:
 jobs:
   check:
     name: Build, Lint & Test (${{ matrix.os }})
+    if: github.event_name != 'workflow_dispatch' || inputs.resign_tag == ''
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -54,7 +60,7 @@ jobs:
 
   release:
     name: Package Release (${{ matrix.label }})
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.resign_tag == '')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -238,9 +244,12 @@ jobs:
       - name: Generate SHA256SUMS.txt
         working-directory: release-artifacts
         run: |
-          sha256sum BoldSetup.exe bold-browser.exe bold-windows-x86_64.zip bold-macos-arm64.tar.gz bold-macos-x86_64.tar.gz bold-linux-x86_64.tar.gz 2>/dev/null || true
+          # Flatten nested subdirectories (e.g. dist/BoldSetup.exe) from upload-artifact@v4
+          find . -mindepth 2 -type f -exec mv -t . {} +
+          find . -mindepth 1 -type d -empty -delete
           find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
+          grep -q "BoldSetup.exe" SHA256SUMS.txt
 
       - name: Sign SHA256SUMS.txt with Ed25519 (BOLD_UPDATE_SIGNING_KEY)
         env:
@@ -270,3 +279,46 @@ jobs:
         with:
           files: |
             release-artifacts/*
+
+  resign-existing:
+    name: Re-sign Existing Release (${{ inputs.resign_tag }})
+    if: github.event_name == 'workflow_dispatch' && inputs.resign_tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release assets for ${{ inputs.resign_tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.resign_tag }}
+        run: |
+          mkdir -p release-artifacts
+          gh release download "$TAG" --repo "${{ github.repository }}" --dir release-artifacts --clobber
+          rm -f release-artifacts/SHA256SUMS.txt release-artifacts/SHA256SUMS.txt.sig
+
+      - name: Generate & Sign SHA256SUMS.txt
+        env:
+          SIGNING_KEY_HEX: ${{ secrets.BOLD_UPDATE_SIGNING_KEY }}
+        working-directory: release-artifacts
+        run: |
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          grep -q "BoldSetup.exe" SHA256SUMS.txt
+          python3 -m pip install --quiet cryptography
+          python3 - <<'PY'
+          import os
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+          seed = bytes.fromhex(os.environ["SIGNING_KEY_HEX"].strip())
+          priv = Ed25519PrivateKey.from_private_bytes(seed)
+          data = open("SHA256SUMS.txt", "rb").read()
+          sig = priv.sign(data)
+          with open("SHA256SUMS.txt.sig", "w", encoding="ascii") as f:
+              f.write(sig.hex() + "\n")
+          print("Re-signed SHA256SUMS.txt -> SHA256SUMS.txt.sig")
+          PY
+
+      - name: Upload updated SHA256SUMS.txt and signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.resign_tag }}
+        run: |
+          gh release upload "$TAG" release-artifacts/SHA256SUMS.txt release-artifacts/SHA256SUMS.txt.sig --repo "${{ github.repository }}" --clobber
