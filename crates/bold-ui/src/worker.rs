@@ -2121,7 +2121,14 @@ pub fn verify_windows_authenticode(path: &std::path::Path) -> Result<(), String>
             return Err("WinVerifyTrust entry point missing in wintrust.dll.".to_string());
         };
         let _ = FreeLibrary(lib);
+        const TRUST_E_NOSIGNATURE: u32 = 0x800B_0100;
+        let require_authenticode = option_env!("BOLD_REQUIRE_AUTHENTICODE") == Some("1");
         if status == 0 {
+            Ok(())
+        } else if (status as u32) == TRUST_E_NOSIGNATURE && !require_authenticode {
+            // No Windows Authenticode cert yet (e.g. awaiting SignPath Foundation);
+            // Ed25519 manifest signature + streaming SHA-256 were already verified.
+            // Any present-but-invalid/tampered/revoked Authenticode signature still fails closed.
             Ok(())
         } else {
             Err(format!(
