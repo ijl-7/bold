@@ -226,7 +226,6 @@ jobs:
           path: |
             ${{ matrix.archive }}
             dist/BoldSetup.exe
-            dist/bold-browser.exe
           if-no-files-found: ignore
 
   sign-release:
