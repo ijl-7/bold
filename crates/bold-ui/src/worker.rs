@@ -1429,9 +1429,14 @@ impl BrowserWorker {
             .await;
             match result {
                 Ok((latest, download_url, sums_url, sig_url, notes)) => {
-                    let newer = version_tuple(&latest) > version_tuple(&current);
+                    let signed_ready = !download_url.is_empty()
+                        && !sums_url.is_empty()
+                        && !sig_url.is_empty();
+                    let newer = version_tuple(&latest) > version_tuple(&current) && signed_ready;
                     let message = if newer {
                         format!("Update available: v{latest}")
+                    } else if version_tuple(&latest) > version_tuple(&current) && !signed_ready {
+                        format!("Release v{latest} is still being signed — try again in a few minutes")
                     } else {
                         format!("Bold is up to date (v{current})")
                     };

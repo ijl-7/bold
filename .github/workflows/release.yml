@@ -213,7 +213,7 @@ jobs:
           chmod +x dist/install.sh
           tar -czf "${{ matrix.archive }}" -C dist .
 
-      - name: Upload release artifacts for signing
+      - name: Upload release artifacts for atomic signing and publish
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.target }}
@@ -222,21 +222,6 @@ jobs:
             dist/BoldSetup.exe
             dist/bold-browser.exe
           if-no-files-found: ignore
-
-      - name: Upload Unix release asset
-        if: runner.os != 'Windows' && startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: ${{ matrix.archive }}
-
-      - name: Upload Windows release assets
-        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            ${{ matrix.archive }}
-            dist/BoldSetup.exe
-            dist/bold-browser.exe
 
   sign-release:
     name: Generate & Sign SHA256SUMS.txt
@@ -280,9 +265,8 @@ jobs:
           print("Signed SHA256SUMS.txt -> SHA256SUMS.txt.sig")
           PY
 
-      - name: Upload SHA256SUMS.txt and signature to GitHub Release
+      - name: Publish all release assets, SHA256SUMS.txt, and signature atomically
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            release-artifacts/SHA256SUMS.txt
-            release-artifacts/SHA256SUMS.txt.sig
+            release-artifacts/*
