@@ -3827,7 +3827,7 @@ impl BrowserApp {
                                         ar_label(ui, &shape("إبراء ذمة"), 15.5, t.accent(), true);
                                         ui.add_space(6.0);
                                         let disc_ar = shape_wrapped(
-                                            "يبرئ صاحب ومطور متصفح Bold ذمته أمام الله من أي استخدام محرم للمتصفح، ومن أي ذنوب أو مشاهد مخلة أو إباحية أو أغانٍ أو معاصٍ ترتكب من خلاله؛ فالمتصفح أداة محايدة وكل إنسان مسؤول أمام الله عما يستخدمه فيه.",
+                                            "يبرئ صاحب ومطور متصفح Bold ذمته أمام الله من أي أغانٍ أو موسيقى تُستمع أو تُشغّل عبر المتصفح؛ فالمتصفح أداة محايدة وكل إنسان مسؤول أمام الله عما يستخدمه فيه.",
                                             wrap_chars,
                                         );
                                         for line in disc_ar.lines() {
@@ -3845,7 +3845,7 @@ impl BrowserApp {
                                         ui.add_space(4.0);
                                         ui.label(
                                             RichText::new(
-                                                "The creator of Bold Browser disavows all responsibility before God for any sinful or unlawful use of this browser, including immoral or pornographic content, music, or any prohibited viewing. This browser is a neutral tool, and every user is solely accountable for how they use it.",
+                                                "The creator of Bold Browser disavows all responsibility before God for any music or songs listened to or played through this browser. This browser is a neutral tool, and every user is solely accountable for how they use it.",
                                             )
                                             .size(13.0)
                                             .color(t.secondary()),
