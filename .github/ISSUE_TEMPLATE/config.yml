@@ -1,5 +1,8 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
-  - name: Bold Discord Community · مجتمع بولد على ديسكورد
+  - name: Bold Discord Community
     url: https://discord.gg/9zvVPuSETP
-    about: Ask questions, get quick support, or share feedback directly on Discord.
+    about: Ask questions, share feedback, and chat with Bold users and contributors.
+  - name: Security Policy
+    url: https://github.com/ijl-7/bold/blob/main/SECURITY.md
+    about: Report a security vulnerability privately.

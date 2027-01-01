@@ -1,0 +1,27 @@
+PackageIdentifier: ijl-7.Bold
+PackageVersion: 0.3.2
+PackageLocale: en-US
+Publisher: Bold
+PublisherUrl: https://github.com/ijl-7/bold
+PublisherSupportUrl: https://github.com/ijl-7/bold/issues
+PackageName: Bold
+PackageUrl: https://github.com/ijl-7/bold
+License: MPL-2.0
+LicenseUrl: https://github.com/ijl-7/bold/blob/main/LICENSE
+ShortDescription: Open-source, private, fast desktop browser built in Rust with Bold Shield.
+Description: >-
+  Bold is an open-source, private, fast desktop browser built in Rust. It includes
+  Bold Shield (built-in ad/tracker blocking with anti-adblock stealth), randomized
+  fingerprint protection, encrypted DNS (DoH & ECH), anti-phishing protection,
+  an encrypted local password vault, Chrome extension support, and bilingual
+  Arabic (RTL) & English (LTR) support.
+Tags:
+  - browser
+  - web-browser
+  - privacy
+  - adblock
+  - rust
+  - open-source
+ReleaseNotesUrl: https://github.com/ijl-7/bold/releases/tag/v0.3.2
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

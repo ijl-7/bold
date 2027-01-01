@@ -17,6 +17,7 @@ pub mod hardening;
 pub mod lists;
 pub mod referrer;
 pub mod shield;
+pub mod stealth;
 pub mod tracking;
 
 pub use cname::{inspect_cnames, is_tracker_cname, is_tracker_host, tracker_for_host, CnameMatch, TRACKER_HOSTS};
@@ -38,5 +39,8 @@ pub use referrer::{referrer_for, ReferrerPolicy};
 pub use shield::{
     BlockReason, CosmeticResult, Decision, ResourceType, Shield, ShieldConfig, ShieldRequest,
     ShieldSnapshot, ASSUMED_DOWNLOAD_BYTES_PER_SECOND,
+};
+pub use stealth::{
+    anti_adblock_defuser_script, surrogate_for_blocked, StealthSurrogate, TRANSPARENT_GIF_1X1,
 };
 pub use tracking::{is_tracking_param, strip_tracking_params, CleanedUrl};

@@ -147,7 +147,7 @@ mod imp {
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{Arc, Mutex};
 
-    use bold_shield::{ResourceType, Shield, ShieldRequest};
+    use bold_shield::{anti_adblock_defuser_script, surrogate_for_blocked, ResourceType, Shield, ShieldRequest};
     use crate::phishing::{PhishingGuard, PhishingVerdict};
     use url::Url;
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -155,6 +155,7 @@ mod imp {
     use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR, Interface};
     use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, E_POINTER};
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, IStream};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -346,16 +347,46 @@ fn chrome_profile() -> ChromeProfile {
     ChromeProfile { user_agent, override_json: params.to_string() }
 }
 
+/// Configures Chromium/WebView2 Encrypted DNS (DNS-over-HTTPS) in `Local State`
+/// using Cloudflare + Google DoH so DNS queries are encrypted and resilient
+/// against ISP DNS poisoning/NXDOMAIN blocks while keeping localhost intact.
+fn ensure_encrypted_dns(folder: &std::path::Path) {
+    let eb_dir = folder.join("EBWebView");
+    let _ = std::fs::create_dir_all(&eb_dir);
+    let local_state = eb_dir.join("Local State");
+    let mut root: serde_json::Value = std::fs::read_to_string(&local_state)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .filter(|v: &serde_json::Value| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(obj) = root.as_object_mut() {
+        obj.insert(
+            "async_dns".to_string(),
+            serde_json::json!({ "enabled": true }),
+        );
+        obj.insert(
+            "dns_over_https".to_string(),
+            serde_json::json!({
+                "mode": "secure",
+                "templates": "https://cloudflare-dns.com/dns-query https://dns.google/dns-query"
+            }),
+        );
+        if let Ok(serialized) = serde_json::to_string(&root) {
+            let _ = std::fs::write(&local_state, serialized);
+        }
+    }
+}
+
 fn create_environment(folder: &PathBuf) -> std::result::Result<ICoreWebView2Environment, Webview2Error> {
+    ensure_encrypted_dns(folder);
     let (tx, rx) = mpsc::channel::<std::result::Result<ICoreWebView2Environment, Webview2Error>>();
     let folder_str = folder.to_str().ok_or_else(|| Webview2Error::WindowsError(windows::core::Error::from(E_POINTER)))?;
     let folder_h = CoTaskMemPWSTR::from(folder_str);
-    // WebRTC privacy + Bold identity from the very first HTTP byte:
-    // passing --user-agent at environment creation ensures WebView2 never sends
-    // `Edg/` even before per-tab CDP overrides attach.
+    // WebRTC privacy + Encrypted DNS (DoH) + Encrypted Client Hello (ECH) +
+    // Bold identity from the very first HTTP byte.
     let profile = chrome_profile();
     let mut args = format!(
-        "--force-webrtc-ip-handling-policy=default_public_interface_only --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,HighEfficiencyModeAvailable --renderer-process-limit=6 --disable-background-networking --disable-component-update --disable-domain-reliability --js-flags=--max-old-space-size=512 --user-agent=\"{}\"",
+        "--force-webrtc-ip-handling-policy=default_public_interface_only --enable-features=DnsOverHttps,EncryptedClientHello,UseDnsHttpsSvcb,UseDnsHttpsSvcbAlpn,QuickIntensiveWakeUpThrottlingAfterLoading,HighEfficiencyModeAvailable --renderer-process-limit=6 --disable-background-networking --disable-component-update --disable-domain-reliability --js-flags=--max-old-space-size=512 --user-agent=\"{}\"",
         profile.user_agent
     );
     if let Ok(extra) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
@@ -942,6 +973,11 @@ fn cosmetic_css_script(selectors: &[String]) -> String {
 /// tab creation so it also covers the very first document of the tab.
 fn document_start_script(shield: &Shield, url: &Url) -> Option<String> {
     let mut script = String::new();
+    let host = url.host_str().unwrap_or_default();
+    if shield.site_enabled(host) && shield.config().block_ads {
+        script.push_str(anti_adblock_defuser_script());
+        script.push('\n');
+    }
     let cosmetic = shield.cosmetic(url, &[], &[]);
     if !cosmetic.hide_selectors.is_empty() {
         script.push_str(&cosmetic_css_script(&cosmetic.hide_selectors));
@@ -1034,6 +1070,29 @@ fn register_page_script(
         return;
     }
     add_document_script(webview, &script, script_ids);
+}
+
+/// Creates an in-memory COM `IStream` from `bytes` via `shlwapi!SHCreateMemStream`
+/// without requiring extra `windows` raw-dylib import libs on GNU toolchains.
+fn bytes_to_istream(bytes: &[u8]) -> Option<IStream> {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+    type FnPtr = unsafe extern "system" fn(*const u8, u32) -> *mut c_void;
+    static PROC: OnceLock<Option<FnPtr>> = OnceLock::new();
+    let func = (*PROC.get_or_init(|| unsafe {
+        let hmod = LoadLibraryW(w!("shlwapi.dll")).ok()?;
+        let sym = GetProcAddress(hmod, windows::core::s!("SHCreateMemStream"))?;
+        Some(std::mem::transmute::<_, FnPtr>(sym))
+    }))?;
+    let len = u32::try_from(bytes.len()).ok()?;
+    unsafe {
+        let raw = func(bytes.as_ptr(), len);
+        if raw.is_null() {
+            None
+        } else {
+            Some(IStream::from_raw(raw))
+        }
+    }
 }
 
 fn resource_type_for(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> ResourceType {
@@ -1382,7 +1441,8 @@ impl WebEngine {
             let _ = settings.SetAreHostObjectsAllowed(false);
             let _ = settings.SetAreDefaultContextMenusEnabled(true);
             let _ = settings.SetIsStatusBarEnabled(true); let _ = settings.SetIsZoomControlEnabled(true);
-            let _ = settings.SetAreDefaultScriptDialogsEnabled(true); let _ = settings.SetIsBuiltInErrorPageEnabled(true);
+            let _ = settings.SetAreDefaultScriptDialogsEnabled(true);
+            let _ = settings.SetIsBuiltInErrorPageEnabled(true);
             if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() { let _ = s3.SetAreBrowserAcceleratorKeysEnabled(true); }
             if let Ok(s4) = settings.cast::<ICoreWebView2Settings4>() { let _ = s4.SetIsPasswordAutosaveEnabled(false); let _ = s4.SetIsGeneralAutofillEnabled(false); }
             // Present one coherent Chrome identity built from the actual
@@ -1616,7 +1676,33 @@ impl WebEngine {
                     Ok(())
                 })), &mut token);
             }
-            { let tx = tx.clone(); let last_url = Arc::clone(&last_url); let _ = webview.add_NavigationCompleted(&NavigationCompletedEventHandler::create(Box::new(move |sender, args| { if let Some(args) = args { let mut ok = BOOL(0); let _ = args.IsSuccess(&mut ok); let success = ok.as_bool(); let mut error = String::new(); if !success { let mut status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN; if args.WebErrorStatus(&mut status).is_ok() { error = web_error_label(status); } } let url = sender.and_then(|wv| { let mut p = PWSTR::null(); wv.Source(&mut p).ok().map(|_| take_pwstr(p)) }).or_else(|| last_url.lock().ok().map(|u| u.clone())).unwrap_or_default(); let _ = tx.send(WebEvent::NavigationCompleted { tab_id, url, success, error }); } Ok(()) })), &mut token); }
+            {
+                let tx = tx.clone();
+                let last_url = Arc::clone(&last_url);
+                let _ = webview.add_NavigationCompleted(&NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+                    if let Some(args) = args {
+                        let mut ok = BOOL(0);
+                        let _ = args.IsSuccess(&mut ok);
+                        let success = ok.as_bool();
+                        let mut error = String::new();
+                        if !success {
+                            let mut err_status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+                            if args.WebErrorStatus(&mut err_status).is_ok() {
+                                error = web_error_label(err_status);
+                            }
+                        }
+                        let url = sender
+                            .and_then(|wv| {
+                                let mut p = PWSTR::null();
+                                wv.Source(&mut p).ok().map(|_| take_pwstr(p))
+                            })
+                            .or_else(|| last_url.lock().ok().map(|u| u.clone()))
+                            .unwrap_or_default();
+                        let _ = tx.send(WebEvent::NavigationCompleted { tab_id, url, success, error });
+                    }
+                    Ok(())
+                })), &mut token);
+            }
             { let tx = tx.clone(); let _ = webview.add_HistoryChanged(&HistoryChangedEventHandler::create(Box::new(move |sender, _| { if let Some(wv) = sender { let mut back = BOOL(0); let mut fwd = BOOL(0); let _ = wv.CanGoBack(&mut back); let _ = wv.CanGoForward(&mut fwd); let _ = tx.send(WebEvent::HistoryChanged { tab_id, can_back: back.as_bool(), can_forward: fwd.as_bool() }); } Ok(()) })), &mut token); }
             {
                 // HTML5 fullscreen (video players, games): tell the host so it
@@ -1888,7 +1974,24 @@ impl WebEngine {
                 let source = last_url.lock().ok().and_then(|u| Url::parse(&u).ok()).unwrap_or_else(|| url.clone());
                 let decision = shield.evaluate(&ShieldRequest::get(url.clone(), source.clone(), rtype));
                 if decision.is_blocked() {
-                    if let Ok(response) = env.CreateWebResourceResponse(None::<&IStream>, 403, w!("Blocked by Bold Shield"), w!("Content-Type: text/plain")) {
+                    let surrogate = surrogate_for_blocked(&url, rtype);
+                    let stream: Option<IStream> = if surrogate.body.is_empty() {
+                        None
+                    } else {
+                        bytes_to_istream(surrogate.body)
+                    };
+                    let headers_str = format!(
+                        "Content-Type: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store",
+                        surrogate.content_type
+                    );
+                    let reason_w = CoTaskMemPWSTR::from(surrogate.reason);
+                    let headers_w = CoTaskMemPWSTR::from(headers_str.as_str());
+                    if let Ok(response) = env.CreateWebResourceResponse(
+                        stream.as_ref(),
+                        surrogate.status as i32,
+                        *reason_w.as_ref().as_pcwstr(),
+                        *headers_w.as_ref().as_pcwstr(),
+                    ) {
                         let _ = args.SetResponse(&response);
                     }
                     let _ = tx.send(WebEvent::ShieldBlocked { tab_id, url: uri, resource: rtype.label() });
