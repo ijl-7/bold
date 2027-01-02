@@ -3215,12 +3215,13 @@ impl BrowserApp {
                                 ui.label(icons::text(sec_glyph, 14.5, sec_color));
                                 let edit_w = (ui.available_width() - 38.0).max(80.0);
                                 let omni_ar = crate::arabic::contains_arabic(&self.omnibox);
+                                let omni_font = crate::arabic::input_font(&self.omnibox, 13.5);
                                 let resp = ui.add(
                                     egui::TextEdit::singleline(&mut self.omnibox)
                                         .frame(egui::Frame::new())
                                         .desired_width(edit_w)
                                         .margin(Margin::symmetric(4, 5))
-                                        .font(crate::arabic::input_font(&self.omnibox, 13.5))
+                                        .font(omni_font)
                                         .horizontal_align(if omni_ar {
                                             egui::Align::Max
                                         } else {
@@ -4861,12 +4862,13 @@ impl BrowserApp {
                         ui.horizontal(|ui| {
                             ui.label(icons::text(icons::SEARCH, 13.5, theme.muted()));
                             let ts_ar = crate::arabic::contains_arabic(&self.tab_search_query);
+                            let ts_font = crate::arabic::input_font(&self.tab_search_query, 13.0);
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.tab_search_query)
                                     .frame(egui::Frame::new())
                                     .desired_width(ui.available_width() - 4.0)
                                     .margin(Margin::symmetric(2, 4))
-                                    .font(crate::arabic::input_font(&self.tab_search_query, 13.0))
+                                    .font(ts_font)
                                     .horizontal_align(if ts_ar {
                                         egui::Align::Max
                                     } else {
