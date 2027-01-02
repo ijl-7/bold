@@ -1,6 +1,6 @@
 # Created for microsoft/winget-pkgs submission
 PackageIdentifier: ijl-7.Bold
-PackageVersion: 0.3.3
+PackageVersion: 0.3.5
 DefaultLocale: en-US
 ManifestType: version
 ManifestVersion: 1.6.0
