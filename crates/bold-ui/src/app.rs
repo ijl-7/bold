@@ -3213,7 +3213,7 @@ impl BrowserApp {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 ui.label(icons::text(sec_glyph, 14.5, sec_color));
-                                let edit_w = (ui.available_width() - 38.0).max(80.0);
+                                let edit_w = (ui.available_width() - 52.0).max(80.0);
                                 let omni_ar = crate::arabic::contains_arabic(&self.omnibox);
                                 let omni_font = crate::arabic::input_font(&self.omnibox, 13.5);
                                 let resp = ui.add(

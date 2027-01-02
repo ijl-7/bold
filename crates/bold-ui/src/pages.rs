@@ -1612,13 +1612,13 @@ fn render_ntp_search_box(
 
                     icon(ui, icons::SEARCH, 17.0, t.muted());
                     ui.add_space(4.0);
-                    let edit_w = ui.available_width() - 44.0;
+                    let edit_w = (ui.available_width() - 62.0).max(120.0);
                     let ntp_ar = crate::arabic::contains_arabic(&state.ntp_search);
                     let ntp_font = crate::arabic::input_font(&state.ntp_search, 14.5);
                     let edit = ui.add(
                         egui::TextEdit::singleline(&mut state.ntp_search)
                             .frame(egui::Frame::default())
-                            .desired_width(edit_w.max(120.0))
+                            .desired_width(edit_w)
                             .font(ntp_font)
                             .horizontal_align(if ntp_ar {
                                 egui::Align::Max
@@ -1693,6 +1693,7 @@ fn render_ntp_search_box(
                     if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         ntp_submitted = true;
                     }
+                    ui.add_space(6.0);
                     let go_clicked = ui
                         .add(
                             egui::Button::new(icons::text(
