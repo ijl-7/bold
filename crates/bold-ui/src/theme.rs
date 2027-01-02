@@ -515,6 +515,13 @@ pub fn install_fonts(ctx: &egui::Context) {
         FontFamily::Name(crate::icons::ICON_FAMILY.into()),
         vec!["lucide".to_owned(), "geist".to_owned()],
     );
+    // Dedicated Arabic-first family so `epaint`/`harfrust` keeps Arabic letters
+    // AND spaces in one single RTL font run inside TextEdit inputs (preventing
+    // word-order reversal while typing Arabic).
+    fonts.families.insert(
+        FontFamily::Name("arabic_input".into()),
+        vec!["arabic".to_owned(), "arabic-medium".to_owned(), "geist".to_owned()],
+    );
     ctx.set_fonts(fonts);
 }
 

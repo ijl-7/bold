@@ -1613,10 +1613,17 @@ fn render_ntp_search_box(
                     icon(ui, icons::SEARCH, 17.0, t.muted());
                     ui.add_space(4.0);
                     let edit_w = ui.available_width() - 44.0;
+                    let ntp_ar = crate::arabic::contains_arabic(&state.ntp_search);
                     let edit = ui.add(
                         egui::TextEdit::singleline(&mut state.ntp_search)
                             .frame(egui::Frame::default())
                             .desired_width(edit_w.max(120.0))
+                            .font(crate::arabic::input_font(&state.ntp_search, 14.5))
+                            .horizontal_align(if ntp_ar {
+                                egui::Align::Max
+                            } else {
+                                egui::Align::Min
+                            })
                             .hint_text(
                                 RichText::new(tr("Search or enter address"))
                                     .size(14.5)
@@ -2648,8 +2655,15 @@ pub fn render_history(
 
             ui.horizontal(|ui| {
                 icon(ui, icons::SEARCH, 15.0, t.muted());
+                let hq_ar = crate::arabic::contains_arabic(&state.history_query);
                 ui.add(
                     egui::TextEdit::singleline(&mut state.history_query)
+                        .font(crate::arabic::input_font(&state.history_query, 13.5))
+                        .horizontal_align(if hq_ar {
+                            egui::Align::Max
+                        } else {
+                            egui::Align::Min
+                        })
                         .desired_width(340.0)
                         .hint_text("Search history by title or URL..."),
                 );
@@ -2910,10 +2924,17 @@ pub fn render_settings(
                 .show(ui, |ui| {
                     row(ui, |ui| {
                         icon(ui, icons::SEARCH, 15.0, t.muted());
+                        let ss_ar = crate::arabic::contains_arabic(&state.settings_search);
                         let edit = ui.add(
                             egui::TextEdit::singleline(&mut state.settings_search)
                                 .frame(egui::Frame::new())
                                 .desired_width((ui.available_width() - 48.0).max(160.0))
+                                .font(crate::arabic::input_font(&state.settings_search, 13.0))
+                                .horizontal_align(if ss_ar {
+                                    egui::Align::Max
+                                } else {
+                                    egui::Align::Min
+                                })
                                 .hint_text(
                                     RichText::new(tr("Search settings..."))
                                         .size(13.0)

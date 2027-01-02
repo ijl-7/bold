@@ -23,6 +23,18 @@ pub fn contains_arabic(s: &str) -> bool {
     s.chars().any(is_arabic)
 }
 
+/// Returns the right `FontId` for a `TextEdit`: when `text` contains Arabic,
+/// uses the `arabic_input` family (Tajawal first) so `epaint`/`harfrust` shapes
+/// the entire Arabic phrase—including spaces—in one single RTL run without
+/// reversing word order while typing.
+pub fn input_font(text: &str, size: f32) -> eframe::egui::FontId {
+    if contains_arabic(text) {
+        eframe::egui::FontId::new(size, eframe::egui::FontFamily::Name("arabic_input".into()))
+    } else {
+        eframe::egui::FontId::new(size, eframe::egui::FontFamily::Proportional)
+    }
+}
+
 fn mirror_bracket(c: char) -> char {
     match c {
         '(' => ')',

@@ -3214,11 +3214,18 @@ impl BrowserApp {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 ui.label(icons::text(sec_glyph, 14.5, sec_color));
                                 let edit_w = (ui.available_width() - 38.0).max(80.0);
+                                let omni_ar = crate::arabic::contains_arabic(&self.omnibox);
                                 let resp = ui.add(
                                     egui::TextEdit::singleline(&mut self.omnibox)
                                         .frame(egui::Frame::new())
                                         .desired_width(edit_w)
                                         .margin(Margin::symmetric(4, 5))
+                                        .font(crate::arabic::input_font(&self.omnibox, 13.5))
+                                        .horizontal_align(if omni_ar {
+                                            egui::Align::Max
+                                        } else {
+                                            egui::Align::Min
+                                        })
                                         .hint_text(
                                             RichText::new("Search or enter address")
                                                 .size(13.5)
@@ -4853,11 +4860,18 @@ impl BrowserApp {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(icons::text(icons::SEARCH, 13.5, theme.muted()));
+                            let ts_ar = crate::arabic::contains_arabic(&self.tab_search_query);
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.tab_search_query)
                                     .frame(egui::Frame::new())
                                     .desired_width(ui.available_width() - 4.0)
                                     .margin(Margin::symmetric(2, 4))
+                                    .font(crate::arabic::input_font(&self.tab_search_query, 13.0))
+                                    .horizontal_align(if ts_ar {
+                                        egui::Align::Max
+                                    } else {
+                                        egui::Align::Min
+                                    })
                                     .hint_text(
                                         RichText::new("Type a tab title or URL")
                                             .size(12.5)
