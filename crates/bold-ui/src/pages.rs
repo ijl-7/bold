@@ -2818,10 +2818,28 @@ pub fn render_downloads(
                                     }
                                     if dl.status == DownloadStatus::Completed && !dl.path.is_empty() {
                                         if ui.button("Folder").clicked() {
-                                            #[cfg(target_os = "windows")]
-                                            let _ = std::process::Command::new("explorer.exe")
-                                                .arg(format!("/select,{}", dl.path))
-                                                .spawn();
+                                            let trimmed = dl.path.trim();
+                                            let p = std::path::Path::new(trimmed);
+                                            if !trimmed.starts_with(r"\\")
+                                                && !trimmed.starts_with("//")
+                                                && p.exists()
+                                            {
+                                                let safe = p
+                                                    .canonicalize()
+                                                    .ok()
+                                                    .and_then(|c| {
+                                                        c.to_str().map(|s| {
+                                                            s.strip_prefix(r"\\?\")
+                                                                .unwrap_or(s)
+                                                                .to_string()
+                                                        })
+                                                    })
+                                                    .unwrap_or_else(|| trimmed.to_string());
+                                                #[cfg(target_os = "windows")]
+                                                let _ = std::process::Command::new("explorer.exe")
+                                                    .arg(format!("/select,{safe}"))
+                                                    .spawn();
+                                            }
                                         }
                                     }
                                 }

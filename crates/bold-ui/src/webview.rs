@@ -1492,12 +1492,13 @@ impl WebEngine {
                         if args.Uri(&mut p).is_ok() {
                             let url = take_pwstr(p);
                             if let Ok(parsed) = Url::parse(&url) {
-                                // SECURITY: Block dangerous OS/protocol handlers (file://, ms-msdt:,
-                                // search-ms:, shell:, ms-appinstaller:, edge://, etc.) from web pages.
+                                // SECURITY: Block dangerous OS/protocol handlers (file://, javascript:,
+                                // data:, ms-msdt:, search-ms:, shell:, ms-appinstaller:, edge://, etc.)
+                                // on top-level navigations.
                                 let scheme = parsed.scheme();
                                 let allowed_scheme = matches!(
                                     scheme,
-                                    "http" | "https" | "about" | "blob" | "data" | "bold" | "mailto" | "chrome-extension"
+                                    "http" | "https" | "about" | "blob" | "bold" | "mailto" | "chrome-extension"
                                 );
                                 if !allowed_scheme {
                                     let _ = args.SetCancel(true);
@@ -1588,12 +1589,28 @@ impl WebEngine {
                 let doc_start_url = Arc::clone(&doc_start_url);
                 let tx_msg = tx.clone();
                 let cosmetic_state: Arc<Mutex<CosmeticState>> = Arc::new(Mutex::new(CosmeticState::default()));
+                let last_cred_ipc: Arc<Mutex<std::time::Instant>> =
+                    Arc::new(Mutex::new(std::time::Instant::now() - std::time::Duration::from_secs(5)));
+                let last_cosmetic_ipc: Arc<Mutex<std::time::Instant>> =
+                    Arc::new(Mutex::new(std::time::Instant::now() - std::time::Duration::from_secs(5)));
                 let _ = webview.add_WebMessageReceived(&WebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
                     let Some(args) = args else { return Ok(()); };
                     let mut p = PWSTR::null();
                     if args.TryGetWebMessageAsString(&mut p).is_err() { return Ok(()); }
                     let text = take_pwstr(p);
+                    // SECURITY: Cap IPC payload size (256 KiB) before JSON parsing to prevent DoS.
+                    const MAX_IPC_BYTES: usize = 256 * 1024;
+                    if text.len() > MAX_IPC_BYTES {
+                        return Ok(());
+                    }
                     if text.contains("bold-cred-") {
+                        // Rate-limit credential IPC messages to max 1 per 500 ms per tab.
+                        if let Ok(mut last) = last_cred_ipc.lock() {
+                            if last.elapsed() < std::time::Duration::from_millis(500) {
+                                return Ok(());
+                            }
+                            *last = std::time::Instant::now();
+                        }
                         // SECURITY: Never trust `host` from the untrusted web message.
                         // Always read the host-verified top-level URL directly from WebView2.
                         let source_url = sender
@@ -1624,6 +1641,13 @@ impl WebEngine {
                         return Ok(());
                     }
                     if !text.contains("bold-cosmetic") { return Ok(()); }
+                    // Rate-limit cosmetic IPC bursts to max 1 per 150 ms per tab.
+                    if let Ok(mut last) = last_cosmetic_ipc.lock() {
+                        if last.elapsed() < std::time::Duration::from_millis(150) {
+                            return Ok(());
+                        }
+                        *last = std::time::Instant::now();
+                    }
                     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { return Ok(()); };
                     let kind = value.get("type").and_then(|v| v.as_str()).unwrap_or_default();
                     if kind != "bold-cosmetic" && kind != "bold-cosmetic-refresh" { return Ok(()); }
@@ -1639,11 +1663,22 @@ impl WebEngine {
                         return Ok(());
                     };
                     if !matches!(url.scheme(), "http" | "https") { return Ok(()); }
-                    let strings = |key: &str| -> Vec<String> {
-                        value.get(key).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
+                    let strings = |key: &str, max_items: usize| -> Vec<String> {
+                        value
+                            .get(key)
+                            .and_then(|v| v.as_array())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|x| x.as_str())
+                                    .filter(|s| !s.is_empty() && s.len() <= 128)
+                                    .take(max_items)
+                                    .map(str::to_string)
+                                    .collect()
+                            })
+                            .unwrap_or_default()
                     };
-                    let classes = strings("classes");
-                    let ids = strings("ids");
+                    let classes = strings("classes", 1500);
+                    let ids = strings("ids", 800);
                     let mut state = match cosmetic_state.lock() { Ok(g) => g, Err(poisoned) => poisoned.into_inner() };
                     let mut spa_scriptlet = false;
                     if state.url != url.as_str() {
@@ -1655,8 +1690,15 @@ impl WebEngine {
                         let doc_url = doc_start_url.lock().map(|u| u.clone()).unwrap_or_default();
                         spa_scriptlet = had_url && doc_url != url.as_str();
                     }
-                    state.classes.extend(classes);
-                    state.ids.extend(ids);
+                    // Cap accumulated per-tab class/id sets to prevent unbounded RAM growth.
+                    for c in classes {
+                        if state.classes.len() >= 4096 { break; }
+                        state.classes.insert(c);
+                    }
+                    for id in ids {
+                        if state.ids.len() >= 2048 { break; }
+                        state.ids.insert(id);
+                    }
                     let class_list: Vec<String> = state.classes.iter().cloned().collect();
                     let id_list: Vec<String> = state.ids.iter().cloned().collect();
                     let cosmetic = shield.cosmetic(&url, &class_list, &id_list);

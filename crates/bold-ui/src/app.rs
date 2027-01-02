@@ -1128,7 +1128,7 @@ impl BrowserApp {
                     let exe = current.display().to_string();
                     let is_safe_path = |s: &str| {
                         !s.is_empty()
-                            && !s.contains(['"', '&', '|', '<', '>', '%', '\r', '\n'])
+                            && !s.contains(['"', '&', '|', '<', '>', '%', '^', '!', '(', ')', ';', '\r', '\n'])
                     };
                     if !is_safe_path(path) || !is_safe_path(&exe) {
                         self.update_install_ready = false;
@@ -6028,26 +6028,40 @@ fn default_download_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("downloads"))
 }
 
-/// Reveals a downloaded file in the native OS file manager.
+/// Reveals a downloaded local file in the native OS file manager.
+/// Rejects UNC/network paths and non-existent paths to prevent SMB leaks or argument injection.
 fn reveal_in_explorer(path: &str) {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        return;
+    }
+    let p = std::path::Path::new(trimmed);
+    if !p.exists() {
+        return;
+    }
+    let safe_path = p
+        .canonicalize()
+        .ok()
+        .and_then(|c| c.to_str().map(|s| s.strip_prefix(r"\\?\").unwrap_or(s).to_string()))
+        .unwrap_or_else(|| trimmed.to_string());
     #[cfg(target_os = "windows")]
     {
         let _ = std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{path}"))
+            .arg(format!("/select,{safe_path}"))
             .spawn();
     }
     #[cfg(target_os = "macos")]
     {
         let _ = std::process::Command::new("open")
-            .args(["-R", path])
+            .args(["-R", &safe_path])
             .spawn();
     }
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
     {
-        let target = std::path::Path::new(path)
+        let target = std::path::Path::new(&safe_path)
             .parent()
-            .and_then(|p| p.to_str())
-            .unwrap_or(path);
+            .and_then(|parent| parent.to_str())
+            .unwrap_or(&safe_path);
         let _ = std::process::Command::new("xdg-open")
             .arg(target)
             .spawn();

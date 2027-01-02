@@ -260,6 +260,10 @@ impl BrowserWorker {
                 let Ok(url) = Url::parse(&url_str) else {
                     continue;
                 };
+                if !is_safe_public_https_url(&url) {
+                    errors.push(format!("{}: blocked unsafe/private URL", source.title));
+                    continue;
+                }
                 match client.fetch(FetchRequest::get(url).max_bytes(16 * 1024 * 1024)).await {
                     Ok(resp) if (200..300).contains(&resp.status) => {
                         let text = resp.text();
@@ -1068,6 +1072,9 @@ impl BrowserWorker {
     /// Fetches a site favicon in the background (direct `/favicon.ico` first,
     /// then a public icon fallback) and reports the raw image bytes.
     pub fn fetch_favicon_async(&self, host: String) {
+        if !is_safe_public_host(&host) {
+            return;
+        }
         let client = self.client();
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
@@ -1191,9 +1198,18 @@ impl BrowserWorker {
                     .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
                     .collect::<String>();
                 let dest = ext_base.join(if stem.is_empty() { "ext".to_string() } else { stem });
-                let result = match tokio::fs::read(&local_path).await {
-                    Ok(bytes) => unpack_crx_or_zip(&bytes, &dest),
-                    Err(e) => Err(format!("Could not read file: {e}")),
+                const MAX_EXT_BYTES: u64 = 50 * 1024 * 1024;
+                let too_big = tokio::fs::metadata(&local_path)
+                    .await
+                    .map(|m| m.len() > MAX_EXT_BYTES)
+                    .unwrap_or(false);
+                let result = if too_big {
+                    Err("Extension archive exceeds 50 MB size limit.".to_string())
+                } else {
+                    match tokio::fs::read(&local_path).await {
+                        Ok(bytes) => unpack_crx_or_zip(&bytes, &dest),
+                        Err(e) => Err(format!("Could not read file: {e}")),
+                    }
                 };
                 match result {
                     Ok(folder) => {
@@ -1916,6 +1932,83 @@ pub fn embedded_update_public_key() -> Result<[u8; 32], String> {
     decode_hex_fixed::<32>(hex)
 }
 
+/// Returns true only for public DNS hostnames (blocks loopback, RFC1918
+/// private IPs, link-local / cloud metadata IPs, `.local`/`.internal` hosts,
+/// and URL-injection characters like `/`, `@`, `:`, `?`, `#`).
+pub fn is_safe_public_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    if h.is_empty() || h.len() > 253 || !h.contains('.') {
+        return false;
+    }
+    if h == "localhost"
+        || h.ends_with(".localhost")
+        || h.ends_with(".local")
+        || h.ends_with(".internal")
+        || h.ends_with(".home.arpa")
+    {
+        return false;
+    }
+    if h.chars()
+        .any(|c| !(c.is_ascii_alphanumeric() || c == '.' || c == '-'))
+    {
+        return false;
+    }
+    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                !(v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_broadcast()
+                    || v4.is_multicast()
+                    || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64))
+            }
+            std::net::IpAddr::V6(v6) => {
+                !(v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_multicast()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80)
+            }
+        };
+    }
+    true
+}
+
+/// Validates that a background fetch URL is HTTPS, has no embedded credentials,
+/// and targets a public host (SSRF protection).
+pub fn is_safe_public_https_url(url: &Url) -> bool {
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let clean = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                !(v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_broadcast()
+                    || v4.is_multicast()
+                    || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64))
+            }
+            std::net::IpAddr::V6(v6) => {
+                !(v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_multicast()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80)
+            }
+        };
+    }
+    is_safe_public_host(clean)
+}
+
 /// Strict HTTPS + exact GitHub host allowlist for updater downloads.
 pub fn validate_update_url(raw: &str) -> Result<Url, String> {
     let trimmed = raw.trim();
@@ -2222,5 +2315,24 @@ mod tests {
         assert!(validate_update_url("http://github.com/ijl-7/bold/releases/download/v0.3.0/BoldSetup.exe").is_err());
         assert!(validate_update_url("https://evil.example.com/BoldSetup.exe").is_err());
         assert!(validate_update_url("https://raw.githubusercontent.com/ijl-7/bold/main/BoldSetup.exe").is_err());
+    }
+
+    #[test]
+    fn ssrf_guards_block_internal_hosts_and_allow_public_https() {
+        assert!(is_safe_public_https_url(&Url::parse("https://easylist.to/easylist/easylist.txt").unwrap()));
+        assert!(!is_safe_public_https_url(&Url::parse("http://easylist.to/easylist/easylist.txt").unwrap()));
+        assert!(!is_safe_public_https_url(&Url::parse("https://127.0.0.1/admin").unwrap()));
+        assert!(!is_safe_public_https_url(&Url::parse("https://169.254.169.254/latest/meta-data/").unwrap()));
+        assert!(!is_safe_public_https_url(&Url::parse("https://10.0.0.5/secret").unwrap()));
+        assert!(!is_safe_public_https_url(&Url::parse("https://192.168.1.1/router").unwrap()));
+        assert!(!is_safe_public_https_url(&Url::parse("https://[::1]/local").unwrap()));
+        assert!(!is_safe_public_https_url(&Url::parse("https://localhost/test").unwrap()));
+        assert!(!is_safe_public_https_url(&Url::parse("https://user:pass@easylist.to/list.txt").unwrap()));
+
+        assert!(is_safe_public_host("github.com"));
+        assert!(!is_safe_public_host("localhost"));
+        assert!(!is_safe_public_host("127.0.0.1"));
+        assert!(!is_safe_public_host("evil.com/path?x=1"));
+        assert!(!is_safe_public_host("printer.local"));
     }
 }
